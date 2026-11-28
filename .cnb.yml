@@ -4,7 +4,7 @@
 #       仓库里没有任何“推送 GitHub”的流水线，GitHub 侧也没有 workflow，
 #       所以提交只会往一个方向走：本地 → GitHub → CNB。
 #
-# 触发：每小时整点拉一次（定时任务），或在 CNB 页面手动触发一次（web_trigger），
+# 触发：每天 04:00 拉一次（定时任务），或在 CNB 页面手动触发一次（web_trigger），
 #       用于刚推完 GitHub 想立刻对齐的场景。
 #
 # 拉取是逐字节镜像 ⇒ 两边 commit SHA 完全一致，随时可以直接比对。代价是
@@ -17,8 +17,8 @@
 #       username / password 两行的注释即可。
 
 main:
-  # 定时任务：每小时整点拉一次。CNB cron 使用 Asia/Shanghai 时区，最小间隔 5 分钟。
-  "crontab: 0 * * * *":
+  # 定时任务：每天 04:00 拉一次。CNB cron 使用 Asia/Shanghai 时区，最小间隔 5 分钟。
+  "crontab: 0 4 * * *":
     - name: mirror-from-github
       lock:
         key: mirror-from-github
