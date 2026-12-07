@@ -41,7 +41,7 @@ with other tools.
 
 ## Client half
 
-`src/client/index.js` is bundled by rollup into `lib/client.js`; the panel
+`src/client/index.tsx` is bundled by rollup into `lib/client.js`; the panel
 renders the frame through an `<img>` pointed at `/browser-dock/frame`, fits the
 aspect ratio on load, and re-requests when the revision changes.
 

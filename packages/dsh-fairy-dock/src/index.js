@@ -1,14 +1,18 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, watch, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createFairyDiagnostics } from 'dsh-fairy-contracts/diagnostics';
+import deployment from '../deployment-config.cjs';
 
 const DSH_HOME = process.env.DSH_HOME || join(homedir(), '.dsh');
 const RUNTIME_DIR = join(DSH_HOME, 'browser-dock');
 const STATE_FILE = join(RUNTIME_DIR, 'state.json');
 const COMMAND_FILE = join(RUNTIME_DIR, 'command.json');
+const COMMAND_DIR = join(RUNTIME_DIR, 'commands');
+let commandSequence = 0;
 const CONTROL_TOKEN_FILE = join(RUNTIME_DIR, 'control-token');
+const EXECUTION_OWNER_FILE = join(RUNTIME_DIR, 'execution-owner.json');
 const MAX_CONTROL_BYTES = 2048;
 const appliedContexts = new WeakSet();
 const diagnostics = createFairyDiagnostics('dsh-fairy-dock');
@@ -54,13 +58,18 @@ function readBody(req) {
       catch { reject(new Error('invalid JSON')); }
     });
     req.on('error', reject);
+    req.on('timeout', () => { reject(new Error('control body timeout')); req.destroy(); });
+    req.on('aborted', () => reject(new Error('control body aborted')));
   });
 }
 
 function writeCommand(command) {
-  const temporary = `${COMMAND_FILE}.${process.pid}.tmp`;
-  writeFileSync(temporary, JSON.stringify({ ...command, nonce: `${Date.now()}-${Math.random()}` }), { mode: 0o600 });
-  renameSync(temporary, COMMAND_FILE);
+  mkdirSync(COMMAND_DIR, { recursive: true, mode: 0o700 });
+  const nonce = `${String(Date.now()).padStart(16, '0')}-${String(++commandSequence).padStart(8, '0')}-${randomUUID()}`;
+  const file = join(COMMAND_DIR, `${nonce}.json`);
+  const temporary = `${file}.tmp`;
+  writeFileSync(temporary, JSON.stringify({ ...command, instanceId: readState().instanceId, nonce }), { mode: 0o600 });
+  renameSync(temporary, file);
 }
 
 function writeControlToken() {
@@ -79,12 +88,44 @@ function writeControlToken() {
 
 export const name = 'dsh-fairy-dock';
 
-export function apply(ctx) {
+export const Config = deployment.Config;
+export function apply(ctx, input) {
+  const checked = Config['~standard'].validate(input);
+  if (checked.issues) throw new TypeError(checked.issues[0].message);
   return diagnostics.guard('apply', () => {
   if (appliedContexts.has(ctx)) return;
   const controlToken = writeControlToken();
+  const configFile = join(RUNTIME_DIR, 'deployment.json');
+  const configTemporary = `${configFile}.${randomUUID()}.tmp`;
+  writeFileSync(configTemporary, JSON.stringify(checked.value), { mode: 0o600 });
+  renameSync(configTemporary, configFile);
   appliedContexts.add(ctx);
   const stateClients = new Set();
+  const lifetime = new AbortController();
+  let browserExecution = Promise.resolve();
+  // rc.2 的 MCP wire 不携带会话身份；从公开工具管道的 Agent.id 在调用前落盘。
+  // 不能用当前可见页面推断调用者，否则切换会话会认领他人的浏览器。
+  ctx.on?.('tools/execute', async (execution, next) => {
+    if (!/^mcp__.*__browser_/.test(execution.name) || typeof execution.agent?.id !== 'string') return next();
+    const previous = browserExecution;
+    let release;
+    browserExecution = new Promise((resolve) => { release = resolve; });
+    await previous;
+    try {
+      lifetime.signal.throwIfAborted();
+      execution.signal?.throwIfAborted();
+      const state = readState();
+      if (!state.instanceId) return await next();
+      const browserBusy = state.active || ['starting', 'loading', 'waiting', 'handoff'].includes(state.status);
+      if (browserBusy && state.ownerSessionId && state.ownerSessionId !== execution.agent.id) {
+        throw new Error('浏览器属于其他会话，请先在所属会话关闭浏览器');
+      }
+      const temporary = `${EXECUTION_OWNER_FILE}.${randomUUID()}.tmp`;
+      writeFileSync(temporary, JSON.stringify({ sessionId: execution.agent.id, instanceId: state.instanceId }), { mode: 0o600 });
+      renameSync(temporary, EXECUTION_OWNER_FILE);
+      return await next();
+    } finally { release(); }
+  });
   let stateWatcher = null;
   let watcherAvailable = false;
   let watcherErrorReported = false;
@@ -128,6 +169,7 @@ export function apply(ctx) {
   }, 'dsh-fairy-dock state watcher');
 
   ctx.effect(() => () => {
+    lifetime.abort();
     try {
       if (existsSync(STATE_FILE)) writeCommand({ action: 'close', reason: 'plugin-unload' });
       else if (existsSync(COMMAND_FILE)) unlinkSync(COMMAND_FILE);
@@ -135,7 +177,7 @@ export function apply(ctx) {
       diagnostics.warn('lifecycle.cleanup', {}, error);
     } finally {
       try {
-        if (existsSync(CONTROL_TOKEN_FILE)) unlinkSync(CONTROL_TOKEN_FILE);
+        if (existsSync(CONTROL_TOKEN_FILE) && readFileSync(CONTROL_TOKEN_FILE, 'utf8') === controlToken) unlinkSync(CONTROL_TOKEN_FILE);
       } catch (error) {
         diagnostics.warn('lifecycle.token_cleanup', {}, error);
       }
@@ -143,14 +185,22 @@ export function apply(ctx) {
     appliedContexts.delete(ctx);
   }, 'dsh-fairy-dock lifecycle');
 
-  ctx.inject(['webServer'], (scope) => {
-    scope.effect(() => scope.webServer.register({
+  ctx.inject(['webServer', 'connection'], (scope) => {
+    const register = (route) => scope.webServer.register({
+      ...route,
+      handler: async (req, res) => {
+        const rejected = typeof scope.connection?.requestRejection === 'function' ? scope.connection.requestRejection(req) : 503;
+        if (rejected !== undefined) return json(res, rejected, { error: 'browser authentication required' });
+        return route.handler(req, res);
+      },
+    });
+    scope.effect(() => register({
       kind: 'exact',
       path: '/browser-dock/state',
-      handler: async (_req, res) => json(res, 200, { ...readState(), token: controlToken }),
+      handler: async (_req, res) => json(res, 200, { ...readState(), token: controlToken, pollIntervalMs: checked.value.pollIntervalMs }),
     }));
 
-    scope.effect(() => scope.webServer.register({
+    scope.effect(() => register({
       kind: 'exact',
       path: '/browser-dock/events',
       handler: async (req, res) => {
@@ -168,7 +218,7 @@ export function apply(ctx) {
       },
     }));
 
-    scope.effect(() => scope.webServer.register({
+    scope.effect(() => register({
       kind: 'exact',
       path: '/browser-dock/frame',
       handler: async (req, res) => {
@@ -195,17 +245,28 @@ export function apply(ctx) {
       },
     }));
 
-    scope.effect(() => scope.webServer.register({
+    scope.effect(() => register({
       kind: 'exact',
       path: '/browser-dock/control',
       handler: async (req, res) => {
         if (req.method !== 'POST') return json(res, 405, { error: 'method not allowed' });
         try {
           const startedAt = diagnostics.start();
+          req.setTimeout?.(checked.value.controlTimeoutMs);
           const command = await readBody(req);
           if (command.token !== controlToken) return json(res, 403, { error: 'forbidden' });
           if (!['bind', 'close', 'takeover'].includes(command.action)) return json(res, 400, { error: 'unsupported action' });
           const state = readState();
+          const requestedOwner = command.action === 'bind' ? command.sessionId : command.ownerSessionId;
+          if (typeof requestedOwner !== 'string' || !requestedOwner) return json(res, 400, { error: 'session identity required' });
+          if (state.ownerSessionId && state.ownerSessionId !== requestedOwner) return json(res, 403, { error: 'browser belongs to another session' });
+          if (command.action === 'bind' && !state.ownerSessionId) {
+            let owner;
+            try { owner = JSON.parse(readFileSync(EXECUTION_OWNER_FILE, 'utf8')); } catch {}
+            if (owner?.instanceId !== state.instanceId || owner?.sessionId !== requestedOwner) {
+              return json(res, 409, { error: 'browser has no matching tool execution owner' });
+            }
+          }
           if (command.action === 'takeover') {
             if (!state.active || !state.takeoverAvailable || state.takeoverConsumed || command.revision !== state.revision) {
               return json(res, 409, { error: 'takeover is no longer available' });
