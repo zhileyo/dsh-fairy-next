@@ -13,8 +13,8 @@ and the merge rules live here, not in the browser:
 | Namespace | File | Notes |
 | --- | --- | --- |
 | `fairy-visual` | `fairy-visual/settings.json` | schema version `2`, validated on read and stamped on write |
-| `fairy-identity` | `fairy-identity/identity.json` | no version stamp |
-| `fairy-persona` | `fairy-persona/` | persona corpus and the composed prompt sections |
+| `fairy-identity` | `fairy-visual/identity.json` | 无版本字段，验证身份 DTO |
+| `fairy-persona` | `fairy-visual/persona.json` | 文本与在线语料选择；随包语料位于 `assets/persona/corpus` |
 
 Routes live under `ROUTE_PREFIX = '/dsh-fairy'` (see `lib/index.js:22`), take
 bounded JSON bodies (`MAX_BODY_BYTES = 2 MiB`), and are registered only when the
@@ -28,8 +28,7 @@ logged; nothing else changes.
 
 ## Client half
 
-The browser code is `src/client/` — 54 modules, bundled by rollup into
-`lib/client.js`. This is the one package whose client file is a build product:
+浏览器代码维护于 `src/client/`，由 rollup 生成 `lib/client.js`。整套五个前端包均使用这一构建方式：
 
 ```sh
 node ../../tools/build-client.mjs .    # or pnpm build from the repository root
