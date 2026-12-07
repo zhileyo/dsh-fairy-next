@@ -93,15 +93,19 @@ Modifications made by this project
     corpus access) plus the client-side `TtsSettings`/`PersonaSettings` blocks.
 15. Redistributed configuration assets: `packages/dsh-fairy-visual/assets/persona/`
     reproduces the reference repository's `.agent-presets/fairy/` material —
-    `fairy-persona.md` is extracted from the `text:` block of its
-    `agent.cordis.yml`, and `corpus/` copies `preset.yml`, `ASSET-BOUNDARIES.json`,
+    `fairy-persona.md` was extracted from the `text:` block of its
+    `agent.cordis.yml` and is now condensed to retain identity, relationship,
+    voice and factual boundaries while respecting actual host capabilities and
+    user deliverable requirements. `corpus/` copies `preset.yml`, `ASSET-BOUNDARIES.json`,
     `behavior/fairy_behavior_rules.json`, `canon/fairy_canon.json`,
     `canon/fairy_anti_fanon.json`, `personality/fairy_personality.json`,
     `personality/fairy_relationships.json`, `personality/fairy_world_view.json`,
     `style/fairy_real_ai_antipatterns.json`, `style/fairy_speech_style.json` and
     `style/fairy_voice_model.json` verbatim (341 KB in total). They remain under
-    the upstream Apache License 2.0 and ship as optional reference material only:
-    nothing is injected unless the operator inserts it in the settings UI.
+    the upstream Apache License 2.0. The corpus files ship as optional reference
+    material; only online-allowed files can be selected or inserted. The condensed
+    persona is used by default when persona injection is enabled and custom text
+    is empty.
 16. Local TTS configuration is new surface, not ported code: the reference reads
     its endpoint from the environment and a fixed reference-audio path. This port
     keeps those as defaults while adding a persisted override
@@ -143,12 +147,35 @@ Modifications made by this project
     who prefer the plugin's own look; enabling it writes
     `data-dsh-fairy-chibi-thumb="true"` and adds `is-chibi` from a
     `MutationObserver` so the plugin's later-rendered slider is covered too.
+    新宿主原生推理菜单也可使用该设置：本包内联 v0.9.0 的
+    `assets/chibi-runner-strip.png`（缩放为 320×55），保留原生按钮事件与键盘操作。
+    `reasoning-slider.ts` 的像素波纹算法与 `reasoning-slider-style.ts` 的
+    滑块布局、光效、跑动帧也移植自同版本；交互适配为提交宿主原生单选项。
+    素材与代码版权 Copyright (c) 2026 HanaAyane，MIT License：
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
 
 --------------------------------------------------------------------------
 Third-party notices
 --------------------------------------------------------------------------
 
-本仓库不复制第三方源码。以下依赖由包管理器或 DSH 宿主安装；它们不在本仓库
+除上述已注明许可的推理滑块代码与素材外，以下依赖由包管理器或 DSH 宿主安装；它们不在本仓库
 Apache-2.0 许可范围内，发布时必须继续保留各自的许可证、版权与 NOTICE 要求。
 
   - mdast-util-from-markdown、mdast-util-gfm、micromark-extension-gfm
@@ -185,6 +212,24 @@ The repository does not distribute game scripts, official images or audio,
 private WORLD CORE data, personal corpora, sessions, credentials, or other user
 data. References to third-party names are descriptive only and do not imply
 sponsorship, endorsement, or affiliation.
+
+--------------------------------------------------------------------------
+后续借鉴来源（2026-12-03）
+--------------------------------------------------------------------------
+
+参考本地 dsh-fairy-zzz 2.2.4 修改版的进程守护、固定帧率预算、
+技术行内文本分类、页面观察器合并与更新恢复思路：
+https://github.com/AssassinVIX/fairy-zzz-plugin
+修改版维护者：https://github.com/SkyWingDN
+原作 Copyright (c) 2026 dsh-fairy-zzz contributors (AssassinVIX)；
+修改版 Copyright (c) 2026 SkyWingDN，原创部分按 MIT 发布。
+
+本仓库按现有架构重新实现上述逻辑，没有直接复制该修改版源码、图片或音频。
+同源眼徽美术与运动仍按下述 Fairy-DSH Apache-2.0 归属说明。
+主题补齐在运行时读取宿主当前官方 CSS 色板，不分发另一份宿主色板源码。
+2026-12-05：新增浮球模式，借鉴该修改版的会话区停靠、transform 拖动、
+边缘吸附与位置记忆思路；按本仓库 React/TypeScript 与生命周期重新实现，
+补充左键及键盘操作、完整矩形避让、相对位置保存与减少动态效果支持。
 
 --------------------------------------------------------------------------
 Original Fairy-DSH NOTICE
