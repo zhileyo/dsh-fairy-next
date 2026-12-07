@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const proxy = await readFile(new URL('../proxy.cjs', import.meta.url), 'utf8');
 const host = await readFile(new URL('../src/index.js', import.meta.url), 'utf8');
-const client = await readFile(new URL('../src/client/index.js', import.meta.url), 'utf8');
+const client = await readFile(new URL('../src/client/index.tsx', import.meta.url), 'utf8');
 const bundledClient = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
 const canonicalClientDiagnostics = await readFile(new URL('../../dsh-fairy-contracts/client-diagnostics.cjs', import.meta.url), 'utf8');
 
@@ -17,14 +17,14 @@ test('bundles the canonical client diagnostics dependency', async () => {
   assert.equal(await readFile(relativeDiagnostics, 'utf8'), canonicalClientDiagnostics);
   // 客户端 bundle 每个包只能有一个，宿主不解析跨包裸名，所以源里必须走相对路径，
   // 让 rollup 把它内联进 lib/client.js。
-  assert.match(client, /require\('\.\.\/\.\.\/\.\.\/dsh-fairy-contracts\/client-diagnostics\.cjs'\)/);
+  assert.match(client, /from '\.\.\/\.\.\/\.\.\/dsh-fairy-contracts\/client-diagnostics\.cjs'/);
   assert.doesNotMatch(client, /require\(["']dsh-fairy-contracts\//);
   assert.match(bundledClient, /function createFairyDiagnostics\(moduleName, sink = console\) \{/);
   assert.doesNotMatch(bundledClient, /require\(["']dsh-fairy-contracts\/client-diagnostics["']\)/);
 });
 
 test('proxies the pinned Playwright server and captures browser mutations', () => {
-  assert.match(proxy, /profiles', 'web', 'node_modules', '\.bin', 'playwright-mcp'/);
+  assert.match(proxy, /profiles', deployment\.profile, 'node_modules', '\.bin', 'playwright-mcp'/);
   for (const action of ['browser_navigate', 'browser_click', 'browser_type', 'browser_fill_form', 'browser_tabs']) {
     assert.match(proxy, new RegExp(`'${action}'`));
   }
@@ -38,7 +38,7 @@ test('proxies the pinned Playwright server and captures browser mutations', () =
   assert.match(proxy, /internalCalls\.clear\(\)/);
   assert.match(proxy, /clientCalls\.clear\(\)/);
   assert.match(proxy, /proxy-child-exited/);
-  assert.match(proxy, /handleCommand\(command\)\.catch/);
+  assert.match(proxy, /commandChain = commandChain\.then/);
   assert.match(proxy, /child\.stdin\.writable/);
 });
 
@@ -75,15 +75,15 @@ test('pushes state-file changes and falls back to an 800ms poll', () => {
   assert.match(client, /new EventSource\('\/browser-dock\/events'\)/);
   assert.match(client, /events\.addEventListener\('state'/);
   assert.match(client, /events\.onerror = enableFallback/);
-  assert.match(client, /window\.setTimeout\(load, FALLBACK_POLL_MS\)/);
+  assert.match(client, /fallback \|\| failures > 0/);
   assert.doesNotMatch(client, /POLL_ACTIVE_MS|POLL_IDLE_MS/);
   assert.ok(800 >= 350 * 2, 'fallback interval should be at least twice the former active poll interval');
 });
 
 test('delivers proxy controls by filesystem event with a low-frequency reconciliation fallback', () => {
   assert.match(proxy, /fs\.watch\(runtimeDir/);
-  assert.match(proxy, /String\(filename \|\| ''\) === commandFileName/);
-  assert.match(proxy, /const commandRescanMs = 5_000/);
+  assert.match(proxy, /fs\.watch\(commandDir, checkCommands\)/);
+  assert.match(proxy, /const commandRescanMs = deployment\.commandRescanMs/);
   assert.match(proxy, /setInterval\(checkCommands, commandRescanMs\)/);
   assert.equal(proxy.includes("const commandTimer = setInterval(() => {\n  try { pollCommands();"), false);
 });
@@ -104,20 +104,19 @@ test('owns dock controls, session cleanup, and one-shot takeover', () => {
   assert.match(proxy, /setTimeout\(\(\) => process\.exit\(0\), 250\)/);
 });
 
-test('renders title and controls over the page without a URL header row', () => {
-  assert.match(client, /dsh-fairy-dock__chrome\{position:absolute/);
-  assert.match(client, /inset:3px 3px auto 3px/);
+test('工具区不覆盖画面，加载状态可见且保留宿主颜色', () => {
+  assert.match(client, /dsh-fairy-dock__chrome\{position:relative/);
   assert.match(client, /className: 'dsh-fairy-dock__title'/);
   assert.match(client, /padding:0 3px 0 9px/);
   assert.doesNotMatch(client, /dsh-fairy-dock__bar/);
   assert.doesNotMatch(client, /dsh-fairy-dock__url/);
-  assert.doesNotMatch(client, /dsh-fairy-dock__status/);
+  assert.match(client, /dsh-fairy-dock__status/);
   assert.doesNotMatch(client, /浏览器正在工作/);
-  assert.doesNotMatch(client, /无法更新页面画面|state\.error/);
-  assert.match(client, /!state\.frameRevision \|\| !title/);
+  assert.match(client, /state\.error/);
+  assert.doesNotMatch(client, /!state\.frameRevision \|\| !title/);
   assert.doesNotMatch(client, /state\.url/);
   assert.doesNotMatch(client, /tab\.url/);
-  assert.match(client, /object-fit:cover/);
+  assert.match(client, /object-fit:contain/);
   assert.doesNotMatch(client, /dsh-fairy-dock__identity\{[^}]*backdrop-filter/);
   assert.doesNotMatch(client, /dsh-fairy-dock__actions\{[^}]*backdrop-filter/);
   assert.match(client, /dsh-fairy-dock::before\{[^}]*height:32px[^}]*linear-gradient/);
@@ -127,8 +126,8 @@ test('renders title and controls over the page without a URL header row', () => 
   assert.match(client, /data-frame-ready/);
   assert.match(client, /loadedRevision !== state\.frameRevision/);
   assert.match(client, /setPresentedFrameRevision\(loadedRevision\)/);
-  assert.match(client, /background:#fff;color:#17202b/);
-  assert.doesNotMatch(client, /dsw-alias-label-(?:primary|secondary)/);
+  assert.match(client, /background:var\(--dsw-alias-bg-layer-2,Canvas\)/);
+  assert.match(client, /color:var\(--dsw-alias-label-primary,CanvasText\)/);
 });
 
 test('mounts only in the official shell overlay and cleans style ownership', () => {
@@ -142,7 +141,7 @@ test('mounts only in the official shell overlay and cleans style ownership', () 
 test('resizes from the bottom-left with a screenshot-locked aspect ratio and top-right anchor', () => {
   assert.match(client, /function createBottomLeftResize\(event, setSize, aspectRatio\)/);
   assert.match(client, /startBox\.width \+ startX - moveEvent\.clientX/);
-  assert.match(client, /\(startBox\.height \+ moveEvent\.clientY - startY\) \* ratio/);
+  assert.match(client, /\(startBox\.height - chromeHeight \+ moveEvent\.clientY - startY\) \* ratio/);
   assert.match(client, /height: width \/ ratio/);
   assert.match(client, /image\.naturalWidth \/ image\.naturalHeight/);
   assert.match(client, /onLoad: fitFrameRatio/);

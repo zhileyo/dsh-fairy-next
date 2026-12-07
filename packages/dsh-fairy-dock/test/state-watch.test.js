@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -60,6 +60,8 @@ test('state watcher publishes atomic state replacements to the SSE client', asyn
 
   const runtime = await import(new URL(`../src/index.js?watch-test=${Date.now()}`, import.meta.url));
   const routes = new Map();
+  const listeners = new Map();
+  let rejection;
   const cleanups = [];
   const effect = (factory) => {
     const cleanup = factory();
@@ -67,12 +69,23 @@ test('state watcher publishes atomic state replacements to the SSE client', asyn
   };
   const ctx = {
     effect,
+    on(name, listener) { listeners.set(name, listener); return () => listeners.delete(name); },
     inject(_dependencies, callback) {
-      callback({ effect, webServer: { register(route) { routes.set(route.path, route); return () => routes.delete(route.path); } } });
+      callback({ effect, connection: { requestRejection: () => rejection }, webServer: { register(route) { routes.set(route.path, route); return () => routes.delete(route.path); } } });
     },
   };
-  runtime.apply(ctx);
+  runtime.apply(ctx, { pollIntervalMs: 1300, internalTimeoutMs: 2400, profile: 'custom' });
   t.after(() => cleanups.reverse().forEach((cleanup) => cleanup()));
+  for (const code of [401, 403]) {
+    rejection = code;
+    for (const route of routes.values()) {
+      const denied = responseDouble();
+      await route.handler({ method: 'GET' }, denied);
+      assert.equal(denied.statusCode, code);
+      assert.doesNotMatch(denied.chunks.join(''), /"token"|"title"/);
+    }
+  }
+  rejection = undefined;
 
   const request = new EventEmitter();
   request.method = 'GET';
@@ -83,7 +96,7 @@ test('state watcher publishes atomic state replacements to the SSE client', asyn
   assert.equal(response.headers.get('Content-Type'), 'text/event-stream; charset=utf-8');
 
   const temporary = join(runtimeDir, 'state.json.tmp');
-  await writeFile(temporary, JSON.stringify({ active: true, revision: 1 }));
+  await writeFile(temporary, JSON.stringify({ active: true, revision: 1, instanceId: 'proxy-1', ownerSessionId: 'session-1' }));
   await rename(temporary, join(runtimeDir, 'state.json'));
   await waitFor(() => response.chunks.some((chunk) => chunk.includes('event: state')), 'state replacement did not reach SSE client');
   request.emit('close');
@@ -91,6 +104,11 @@ test('state watcher publishes atomic state replacements to the SSE client', asyn
   const stateResponse = responseDouble();
   await routes.get('/browser-dock/state').handler({ method: 'GET' }, stateResponse);
   const state = JSON.parse(stateResponse.chunks.join(''));
+  assert.equal(state.pollIntervalMs, 1300);
+  const deployment = JSON.parse(await readFile(join(runtimeDir, 'deployment.json'), 'utf8'));
+  assert.equal(deployment.internalTimeoutMs, 2400);
+  assert.equal(deployment.profile, 'custom');
+  assert.ok(runtime.Config['~standard'].validate({ internalTimeoutMs: -1 }).issues);
   assert.match(state.token, /^[a-f0-9]{64}$/);
   const tokenFile = join(runtimeDir, 'control-token');
   if (process.platform !== 'win32') {
@@ -116,10 +134,29 @@ test('state watcher publishes atomic state replacements to the SSE client', asyn
 
   const accepted = await postJson(routes.get('/browser-dock/control').handler, { token: state.token, action: 'bind', sessionId: 'session-1' });
   assert.equal(accepted.statusCode, 202);
-  const command = JSON.parse(await readFile(commandFile, 'utf8'));
+  const commandDir = join(runtimeDir, 'commands');
+  const names = await readdir(commandDir);
+  const command = JSON.parse(await readFile(join(commandDir, names[0]), 'utf8'));
   assert.equal(command.action, 'bind');
   assert.equal(command.sessionId, 'session-1');
   assert.equal('token' in command, false);
+  const second = await postJson(routes.get('/browser-dock/control').handler, { token: state.token, action: 'close', ownerSessionId: 'session-1' });
+  assert.equal(second.statusCode, 202);
+  assert.equal((await readdir(commandDir)).filter((name) => name.endsWith('.json')).length, 2);
+  await writeFile(join(runtimeDir, 'state.json'), JSON.stringify({ active: true, ownerSessionId: 'session-1' }));
+  const crossSession = await postJson(routes.get('/browser-dock/control').handler, { token: state.token, action: 'close', ownerSessionId: 'session-2' });
+  assert.equal(crossSession.statusCode, 403);
+
+  const execute = listeners.get('tools/execute');
+  await writeFile(join(runtimeDir, 'state.json'), JSON.stringify({ active: false, status: 'idle', instanceId: 'proxy-1' }));
+  let invoked = 0;
+  await execute({ name: 'mcp__browser__browser_navigate', agent: { id: 'session-1' }, signal: new AbortController().signal }, async () => { invoked++; });
+  const owner = JSON.parse(await readFile(join(runtimeDir, 'execution-owner.json'), 'utf8'));
+  assert.equal(owner.sessionId, 'session-1');
+  assert.equal(owner.instanceId, 'proxy-1');
+  await writeFile(join(runtimeDir, 'state.json'), JSON.stringify({ active: true, ownerSessionId: 'session-1', instanceId: 'proxy-1' }));
+  await assert.rejects(execute({ name: 'mcp__browser__browser_click', agent: { id: 'session-2' } }, async () => { invoked++; }), /其他会话/);
+  assert.equal(invoked, 1);
 
   cleanups.reverse().forEach((cleanup) => cleanup());
   cleanups.length = 0;
