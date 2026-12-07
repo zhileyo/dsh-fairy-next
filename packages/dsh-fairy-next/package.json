@@ -1,6 +1,6 @@
 {
   "name": "dsh-fairy-next",
-  "version": "0.1.5",
+  "version": "0.2.0",
   "updateNotes": [
     "本地语音引擎增加宿主异常退出守护，停止时清理进程树。",
     "低功耗眼徽采用 15 fps 采样，保留运动周期与速度设置。",
@@ -21,12 +21,12 @@
     }
   },
   "dependencies": {
-    "dsh-fairy-contracts": "^0.1.5",
-    "dsh-fairy-visual": "^0.1.5",
-    "dsh-fairy-startup": "^0.1.5",
-    "dsh-fairy-balance": "^0.1.5",
-    "dsh-fairy-speech": "^0.1.5",
-    "dsh-fairy-dock": "^0.1.5"
+    "dsh-fairy-contracts": "^0.2.0",
+    "dsh-fairy-visual": "^0.2.0",
+    "dsh-fairy-startup": "^0.2.0",
+    "dsh-fairy-balance": "^0.2.0",
+    "dsh-fairy-speech": "^0.2.0",
+    "dsh-fairy-dock": "^0.2.0"
   },
   "bundleDependencies": [
     "dsh-fairy-contracts",

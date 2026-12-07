@@ -51,7 +51,7 @@ importers:
         specifier: ~4.1.0
         version: 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
       dsh-fairy-contracts:
-        specifier: ^0.1.5
+        specifier: ^0.2.0
         version: link:../dsh-fairy-contracts
 
   packages/dsh-fairy-contracts: {}
@@ -62,28 +62,28 @@ importers:
         specifier: ~4.1.0
         version: 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
       dsh-fairy-contracts:
-        specifier: ^0.1.5
+        specifier: ^0.2.0
         version: link:../dsh-fairy-contracts
 
   packages/dsh-fairy-next:
     dependencies:
       dsh-fairy-balance:
-        specifier: ^0.1.5
+        specifier: ^0.2.0
         version: link:../dsh-fairy-balance
       dsh-fairy-contracts:
-        specifier: ^0.1.5
+        specifier: ^0.2.0
         version: link:../dsh-fairy-contracts
       dsh-fairy-dock:
-        specifier: ^0.1.5
+        specifier: ^0.2.0
         version: link:../dsh-fairy-dock
       dsh-fairy-speech:
-        specifier: ^0.1.5
+        specifier: ^0.2.0
         version: link:../dsh-fairy-speech
       dsh-fairy-startup:
-        specifier: ^0.1.5
+        specifier: ^0.2.0
         version: link:../dsh-fairy-startup
       dsh-fairy-visual:
-        specifier: ^0.1.5
+        specifier: ^0.2.0
         version: link:../dsh-fairy-visual
 
   packages/dsh-fairy-speech:
@@ -92,7 +92,7 @@ importers:
         specifier: ~4.1.0
         version: 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
       dsh-fairy-contracts:
-        specifier: ^0.1.5
+        specifier: ^0.2.0
         version: link:../dsh-fairy-contracts
 
   packages/dsh-fairy-startup:
@@ -101,7 +101,7 @@ importers:
         specifier: ~4.1.0
         version: 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
       dsh-fairy-contracts:
-        specifier: ^0.1.5
+        specifier: ^0.2.0
         version: link:../dsh-fairy-contracts
 
   packages/dsh-fairy-visual:
@@ -110,7 +110,7 @@ importers:
         specifier: ~4.1.0
         version: 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
       dsh-fairy-contracts:
-        specifier: ^0.1.5
+        specifier: ^0.2.0
         version: link:../dsh-fairy-contracts
 
 packages:
