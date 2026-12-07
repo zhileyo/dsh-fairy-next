@@ -21,8 +21,7 @@ for (const entry of entries) {
     continue
   }
   if (!pkg.dsh?.client) continue
-  // Packages ported as prebuilt artifacts have no source tree to bundle; their
-  // `lib/client.js` is already in the module-loader shape (see port-packages.mjs).
+  // 兼容没有客户端源码的外部包；本套件五个前端均已迁移为 TypeScript 源码。
   if (!existsSync(path.join(pkgDir, 'src', 'client'))) {
     skipped.push(entry.name)
     continue

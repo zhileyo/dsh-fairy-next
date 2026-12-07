@@ -1,5 +1,5 @@
 /**
- * Builds a DSH client bundle: <pkg>/src/client/index.js -> <pkg>/lib/client.js
+ * 从五包 TypeScript/React 源码生成 DSH classic module-loader 客户端。
  *
  * The official 0.2.1 loader consumes classic scripts whose only job is to register
  * a lazy CommonJS factory:
@@ -18,8 +18,10 @@ import { fileURLToPath } from 'node:url'
 import commonjs from '@rollup/plugin-commonjs'
 import { nodeResolve } from '@rollup/plugin-node-resolve'
 import { rollup } from 'rollup'
+import ts from 'typescript'
+import { createHash } from 'node:crypto'
 
-/** @deepseek-ai/dsh-client-web PLATFORM_MODULES (0.2.1-rc.2, frozen). */
+/** 对照 0.2.2-rc.5 桌面 dsh-web-frontend 的平台模块表，保持同步依赖边界。 */
 export const PLATFORM_MODULES = Object.freeze([
   'react',
   'react/jsx-runtime',
@@ -34,12 +36,11 @@ export const PLATFORM_MODULES = Object.freeze([
   '@deepseek-ai/dsh-client-ui-dockkit',
 ])
 
-const ENTRY = 'src/client/entry.js'
-const LEGACY_ENTRY = 'src/client/index.js'
+const ENTRIES = ['src/client/entry.ts', 'src/client/entry.tsx', 'src/client/index.tsx', 'src/client/index.ts', 'src/client/entry.js', 'src/client/index.js']
 
-/** Prefers the ESM `entry.js` shim, falling back to a plain `index.js` entry. */
+/** 优先选择 TypeScript 入口，兼容未迁移工具使用的旧 JS 入口。 */
 const pickEntry = async (pkgDir) => {
-  for (const candidate of [ENTRY, LEGACY_ENTRY]) {
+  for (const candidate of ENTRIES) {
     const file = path.join(pkgDir, candidate)
     try {
       await access(file)
@@ -48,8 +49,22 @@ const pickEntry = async (pkgDir) => {
       // try the next candidate
     }
   }
-  throw new Error(`${pkgDir}: missing client entry (${ENTRY} or ${LEGACY_ENTRY})`)
+  throw new Error(`${pkgDir}: missing client entry (${ENTRIES.join(', ')})`)
 }
+
+const typescript = () => ({
+  name: 'fairy-typescript',
+  transform(source, id) {
+    if (!/\.tsx?$/.test(id)) return null
+    return {
+      code: ts.transpileModule(source, {
+        fileName: id,
+        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.ReactJSX },
+      }).outputText,
+      map: null,
+    }
+  },
+})
 
 export async function buildClient(pkgDir) {
   const pkg = JSON.parse(await readFile(path.join(pkgDir, 'package.json'), 'utf8'))
@@ -66,7 +81,8 @@ export async function buildClient(pkgDir) {
     input: entry,
     external: (id) => externals.includes(id),
     plugins: [
-      nodeResolve({ browser: true, exportConditions: ['browser', 'import', 'default'], preferBuiltins: false }),
+      typescript(),
+      nodeResolve({ browser: true, extensions: ['.mjs', '.js', '.json', '.node', '.ts', '.tsx'], exportConditions: ['browser', 'import', 'default'], preferBuiltins: false }),
       commonjs({ transformMixedEsModules: true }),
     ],
     onwarn: (warning) => {
@@ -85,14 +101,29 @@ export async function buildClient(pkgDir) {
   await bundle.close()
 
   const code = output.filter((chunk) => chunk.type === 'chunk').map((chunk) => chunk.code).join('\n')
+  // 在执行工厂前选择实现，旧实现与新实现不会同时注册 UI 或启动业务副作用。
+  // 基线校验使回退路径不可被无意覆盖。开关只在重新加载客户端时生效。
+  const baselineDir = path.resolve(fileURLToPath(import.meta.url), '../../docs/refactor/baseline')
+  const manifest = JSON.parse(await readFile(path.join(baselineDir, 'manifest.json'), 'utf8'))
+  const legacy = await readFile(path.join(baselineDir, `${pkg.name}.js`), 'utf8')
+  if (createHash('sha256').update(legacy).digest('hex') !== manifest.packages[pkg.name]) {
+    throw new Error(`${pkg.name}: legacy baseline hash mismatch`)
+  }
+  const match = legacy.match(/factory:\s*(\([^)]*\)\s*=>\s*\{[\s\S]*\})\s*,?\s*\}\);?\s*$/)
+  if (!match) throw new Error(`${pkg.name}: invalid legacy factory`)
   const wrapped =
     'window.__ModuleLoader__.load({\n' +
     `\tid: ${JSON.stringify(pkg.name)},\n` +
     '\tfactory: (require) => {\n' +
+    '\t\tlet legacy = false;\n' +
+    `\t\ttry { const selection = JSON.parse(globalThis.localStorage?.getItem('dsh.fairy.frontend') || '{}'); legacy = (selection[${JSON.stringify(pkg.name)}] || selection.default) === 'legacy'; } catch {}\n` +
+    `\t\tif (legacy) return (${match[1]})(require);\n` +
+    '// DSH_FAIRY_MODERN_BEGIN\n' +
     '\t\tvar module = { exports: {} };\n' +
     '\t\tvar exports = module.exports;\n' +
     `${code}\n` +
     '\t\treturn module.exports;\n' +
+    '// DSH_FAIRY_MODERN_END\n' +
     '\t}\n' +
     '});\n'
 

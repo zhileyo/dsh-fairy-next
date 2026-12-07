@@ -11,6 +11,11 @@
   },
   "scripts": {
     "build": "node tools/build-all.mjs",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.contracts.json",
+    "test": "node --test --test-timeout=20000 packages/*/test/*.test.js",
+    "refactor:check": "node tools/verify-refactor.mjs",
+    "audit:check": "node tools/verify-audit.mjs",
+    "refactor:browser": "node tools/refactor-browser.mjs",
     "verify": "node tools/verify-build.mjs",
     "pack:all": "node tools/pack-all.mjs",
     "version:bump": "node tools/bump-version.mjs",
@@ -20,10 +25,17 @@
     "probe:web": "pwsh -File tools/dev-start.ps1"
   },
   "devDependencies": {
-    "@deepseek-ai/dsh": "0.2.1-rc.2",
+    "@deepseek-ai/dsh": "0.2.2-rc.5",
     "@rollup/plugin-commonjs": "^29.0.3",
     "@rollup/plugin-node-resolve": "^16.0.3",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "playwright-core": "1.65.2",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
     "rollup": "^4.65.0",
+    "typescript": "5.9.3",
     "ws": "^8.22.0"
   }
 }

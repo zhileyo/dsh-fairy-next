@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "allowJs": false,
+    "strict": true,
+    "noImplicitAny": true,
+    "strictNullChecks": true,
+    "useUnknownInCatchVariables": true
+  },
+  "include": [
+    "packages/dsh-fairy-contracts/client-services.ts",
+    "packages/dsh-fairy-contracts/client-diagnostics.d.cts",
+    "packages/dsh-fairy-speech/src/client/transport-provider.ts"
+  ]
+}
