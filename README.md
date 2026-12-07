@@ -1,58 +1,78 @@
 # dsh-fairy-next
 
-> 把《绝区零》里 Fairy 的「空洞深潜系统（H.D.D）」做成 DeepSeek Harness 的插件主题套件：整站换肤、常驻吉祥物舞台、满宽 HUD 输入坞、语音朗读、余额/电量卡，以及每个新文档都落在空白会话页。
+> 把《绝区零》里 Fairy 的「空洞深潜系统（H.D.D）」做成 DeepSeek Harness（DSH）的插件套件：整站换肤、常驻吉祥物舞台、满宽 HUD 输入坞、语音朗读、余额/电量卡，以及每个新文档都落在空白会话页。
 
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![npm](https://img.shields.io/badge/npm-dsh--fairy--next-cb3837.svg)](https://www.npmjs.com/package/dsh-fairy-next)
-[![dsh](https://img.shields.io/badge/DSH-0.2.1--rc.2-62d4ff.svg)](https://github.com/deepseek-ai/dsh)
+[![dsh](https://img.shields.io/badge/DSH-0.2.2--rc.5-62d4ff.svg)](https://github.com/deepseek-ai/dsh)
 [![node](https://img.shields.io/badge/node-%E2%89%A522.12-339933.svg)](package.json)
 [![mirror](https://img.shields.io/badge/mirror-cnb.cool-1f6feb.svg)](https://cnb.cool/zhileyo/dsh-fairy-next)
 
 ![Fairy 主题界面](docs/assets/fairy-overview.webp)
 
-本项目是 [Chengzhibense/Fairy-DSH](https://github.com/Chengzhibense/Fairy-DSH) 在
-**DSH 0.2.1-rc.2** 上的移植与适配（上游按 0.1.1-rc.2 编写）。上游许可、逐项改动、第三方
+本项目是 [Chengzhibense/Fairy-DSH](https://github.com/Chengzhibense/Fairy-DSH) 在 **DSH 0.2.2-rc.5**
+上的移植与适配（上游按 0.1.1-rc.2 编写），套件版本 **0.1.5**。上游许可、逐项改动、第三方
 许可与商标边界都收在 [NOTICE](NOTICE) 里，许可证全文见 [LICENSE](LICENSE)。
 
-## 目录
+## 1. 目录
 
-- [特性](#特性)
-- [快速开始](#快速开始)
-- [包与目录](#包与目录)
-- [配置](#配置)
-- [开发](#开发)
-- [验收](#验收)
-- [打包与发布](#打包与发布)
-- [仓库与镜像](#仓库与镜像)
-- [待办](#待办)
-- [贡献](#贡献)
-- [许可](#许可)
+- [文档地图](#2-文档地图)
+- [特性](#3-特性)
+- [安装](#4-安装)
+- [包与目录](#5-包与目录)
+- [配置](#6-配置)
+- [开发](#7-开发)
+- [验收](#8-验收)
+- [打包与发布](#9-打包与发布)
+- [仓库与镜像](#10-仓库与镜像)
+- [待办](#11-待办)
+- [贡献](#12-贡献)
+- [许可](#13-许可)
 
-## 特性
+## 2. 文档地图
 
-- **主题**：HDD 深空网格背景、Fairy 舞台与状态机、侧栏聚合物板、满宽 composer dock、
-  Hero 投影、模式切换 glitch、独立设置页。
-- **吉祥物**：眼睛大小 / 动画速度可调，低功耗模式停装饰动画，日间模式跟随浅色主题。
-- **输入坞**：命令、模式、推理强度三枚控件与官方布局对齐，不新增固定占位。
-- **语音**：朗读控制胶囊（自动朗读 + 音量热区）、波形、参考音频上传，支持
-  `gpt-sovits` 与 `yovoice` 两种协议，不可用时静默降级。
-- **余额/电量**：侧栏底部余额卡 + 今日 token 估算，HDD 模式下文案变「今日电量」。
-- **启动行为**：每个新 document 落到空白会话页，不再恢复上次会话。
-- **人设**：不限字数的人设正文 + 身份条款 + 11 份参考语料按需插入。
-- **浏览器 dock**：配合 `@playwright/mcp` 的 stdio 代理，给自动化留一个可见浏览器。
+| 文档 | 读者 | 内容 |
+| --- | --- | --- |
+| [README.md](README.md) | 使用者 | 特性、安装、配置面、开发、验收、打包与镜像拓扑 |
+| [AGENTS.md](AGENTS.md) | AI agent / 贡献者 | 怎么跑、改哪里、别碰什么：命令表、硬约束、已知陷阱 |
+| [docs/ADAPTATION.md](docs/ADAPTATION.md) | 适配者 | 目标宿主版本、0.1.1 → 0.2.x 的不兼容点与改法 |
+| [docs/REFACTOR.md](docs/REFACTOR.md) | 维护者 | React/TypeScript 迁移、Cordis 生命周期、灰度回退与验收门槛 |
+| [docs/VERIFICATION.md](docs/VERIFICATION.md) | 验收者 | `tools/cdp/` 工具清单、一致性现状、已验证行为与差异归因 |
+| [docs/TTS.md](docs/TTS.md) | 部署者 | 本地 GPT-SoVITS 部署、复刻、采样率与音频格式 |
+| [docs/TTS-CLOUD.md](docs/TTS-CLOUD.md) | 部署者 | 云端 TTS 协议、复刻流程与验证范围 |
+| [docs/DOCK.md](docs/DOCK.md) | 开发者 / 运维 | 浏览器 dock 的代理、会话归属、接管与路由鉴权 |
+| [docs/REPO.md](docs/REPO.md) | 维护者 | 仓库迁移、CNB 镜像的逐步操作与 `cnb` CLI 用法 |
+| [NOTICE](NOTICE) / [LICENSE](LICENSE) | 所有人 | 上游出处、改动清单、第三方许可与商标边界 |
 
-## 快速开始
+## 3. 特性
+
+| 能力 | 说明 |
+| --- | --- |
+| 主题 | HDD 深空网格背景、Fairy 舞台与状态机、侧栏聚合物板、满宽 composer dock、Hero 投影、模式切换 glitch、独立设置页 |
+| 吉祥物 | 眼睛大小 / 动画速度可调；低功耗模式停装饰动画并按 15 fps 采样（保留原运动周期）；日间模式用浅色主题；弹窗打开时暂停主视觉 |
+| 会话浮球 | 在「Fairy 控制台 → 通用配置 → 会话浮球」开启（默认开启）：新对话保持原舞台，首次发送后变为浮球；支持左键拖动、边缘吸附、位置记忆、右键恢复与方向键微调，窗口缩放时自动避让输入坞与控制区 |
+| 输入坞 | 命令、模式、推理强度三枚控件与官方布局对齐，不新增固定占位 |
+| 推理强度座 | 第三方插件 `@ayanehana/dsh-reasoning-effort` 的座位；默认圆钮，可切换「大肥鱼」贴图（见 [开发](#7-开发)） |
+| 语音 | 朗读控制胶囊（自动朗读 + 音量热区）、波形、参考音频上传；支持 GPT-SoVITS 本地服务（含一键部署）与 OpenAI 兼容云端 TTS，硅基流动可提交原始音频创建复刻音色；不可用时静默降级 |
+| 余额 / 电量 | 侧栏底部余额卡 + 今日 token 估算；HDD 模式下文案变「今日电量」；有 API Key 时标「API 余额」，否则读登录账户钱包标「账户余额」 |
+| 启动行为 | 每个新 document 落到空白会话页，不再恢复上次会话 |
+| 人设 | 自定义人设正文 + 身份条款 + 4 份允许在线使用的参考语料，按需添加；语料以可移除标签管理，完整素材库仍随包保留 |
+| 插件更新 | 通用配置里的「插件更新」通过宿主插件管理器检查兼容稳定版本，并更新锚包与六个内联子包 |
+| 浏览器 dock | 配合 `@playwright/mcp` 的 stdio 代理，给自动化留一个可见浏览器；与主题相互独立 |
+
+## 4. 安装
 
 需要 **Node ≥ 22.12**、**pnpm 11**（`packageManager` 已锁 `pnpm@11.28.5`）。
 
 装进一个已有 DSH 有两种方式（插件市场，或用 `node tools/pack-all.mjs` 打出的 tarball），产物怎么来见
-[打包与发布](#打包与发布)。**npm 上只需要一个包名**：`dsh-fairy-next` 的 tarball 里内联了六个子包
-（见 [包与目录](#包与目录)），装它一个就把整套插件装齐。想在不碰 `~/.dsh` 的隔离实例里试主题，见 [开发](#开发)。
+[打包与发布](#9-打包与发布)。**npm 上只需要一个包名**：`dsh-fairy-next` 的 tarball 里内联了六个子包
+（见 [包与目录](#5-包与目录)），装它一个就把整套插件装齐。想在不碰 `~/.dsh` 的隔离实例里试主题，
+见 [开发](#7-开发)。
 
-进入 DSH 后按 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>,</kbd> 打开设置，四类配置都收在
-「Fairy 控制台」一页（见 [配置](#配置)）。**未登录时打开的是「开始使用」引导页而不是设置面板。**
+进入 DSH 后按 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>,</kbd> 打开设置，配置都收在「Fairy 控制台」一页
+（见 [配置](#6-配置)）。**未登录时打开的是「开始使用」引导页而不是设置面板。**
 
-## 包与目录
+## 5. 包与目录
 
 市场只需要安装 `packages/dsh-fairy-next`（锚包）：它的 `skin.json` 让宿主把它识别成主题，
 `cordis.patch.yml` 一次插入下面五条插件行，市场据此一键停/起整组。
@@ -63,92 +83,150 @@
 这类名字命中内联副本 —— 一份 tarball、七个插件，两件事并不冲突。子包同时仍各自发布到 npm，
 想只装某一个（比如不要 dock）时的老办法照旧可用。
 
-| 包 | 职责 | 客户端产物 |
+| 包 | 职责 | 源码 → 产物 |
 | --- | --- | --- |
-| `dsh-fairy-next` | 锚包：安装入口，声明文件 + 内联的六个子包 | — |
-| `dsh-fairy-visual` | 主题主体（背景、舞台、输入坞、设置页） | `src/client/` → rollup |
-| `dsh-fairy-startup` | 新 document 落到空白会话页 | `lib/client.js` 即源码 |
-| `dsh-fairy-balance` | 余额卡与今日 token 估算 | `lib/client.js` 即源码 |
-| `dsh-fairy-speech` | 朗读控制、波形、TTS 配置页（宿主半边 + 客户端半边） | `lib/client.js` 即源码 |
-| `dsh-fairy-dock` | 浏览器 dock 与 `@playwright/mcp` 的 stdio 代理（`proxy.cjs`） | `src/client/` → rollup |
-| `dsh-fairy-contracts` | 跨包只读契约（命名空间、DOM 锚点、词汇表） | 纯 ESM，不打包 |
+| `dsh-fairy-next` | 锚包：安装入口，`skin.json` + 内联的六个子包；宿主半边只有空 `apply()` | — |
+| `dsh-fairy-visual` | 主题主体（背景、舞台、输入坞、设置页）与设置落盘 | `src/client/*.ts(x)` → `lib/client.js`；`src/*.js` → `lib/` |
+| `dsh-fairy-startup` | 新 document 落到空白会话页 | `src/client/index.ts` → `lib/client.js` |
+| `dsh-fairy-balance` | 余额卡与今日 token 估算 | `src/client/index.tsx` → `lib/client.js`；宿主半边手写于 `lib/` |
+| `dsh-fairy-speech` | 朗读控制、波形、TTS 配置页（宿主半边 + 客户端半边） | `src/client/*.ts(x)` → `lib/client.js`；宿主半边 `lib/index.js` + `lib/server/` |
+| `dsh-fairy-dock` | 浏览器 dock 与 `@playwright/mcp` 的 stdio 代理（`proxy.cjs`） | `src/client/index.tsx` → `lib/client.js`；`src/index.js` → `lib/index.js` |
+| `dsh-fairy-contracts` | 跨包只读契约（命名空间、DOM 锚点、诊断、传输类型） | 纯 ESM，不打包 |
 
 包名不统一是有意的：仓库与锚包都叫 `dsh-fairy-next`（市场按这个名字装），六个子包是
 `dsh-fairy-*`（`dsh-fairy` 与 `dsh-fairy-voice` 在 npm 上已被别人占，语音包因此叫
 `dsh-fairy-speech`）。改名只影响安装名，宿主侧的路由、`localStorage` 键、`$DSH_HOME` 目录和
 CSS 前缀仍沿用 `dsh-fairy` / `fairy-*`，见 [AGENTS.md](AGENTS.md) 的硬约束。
 
-七个包**同一个版本号、一起发布**：锚包声明的是 `^0.1.0` 这类范围，所以版本只能整批动
+七个包**同一个版本号、一起发布**：锚包声明的是 `^0.1.5` 这类范围，所以版本只能整批动
 （`node tools/bump-version.mjs <version>` 会改七份 manifest 和锚包的依赖范围，并提示
-regenerate lockfile）。「有 `src/client/`」与「`lib/client.js` 就是源码」的区别决定了改动落在
-哪一层，`tools/build-all.mjs` 按目录是否存在来分流，细节见 [AGENTS.md](AGENTS.md)。
+regenerate lockfile）。五包前端统一维护 React + TypeScript 源码，`lib/client.js` 全部由构建生成；
+迁移阶段内联旧工厂，支持按包灰度与刷新回退。实施步骤、架构接入及真实宿主验收门槛见
+[前端重构实施文档](docs/REFACTOR.md)，源码约定见 [AGENTS.md](AGENTS.md)。
 
 ```text
-tools/                         构建（build-all / build-client / verify-build）、打包
+tools/                         构建（build-all / build-client / verify-build）、重构校验
+                               （verify-refactor / refactor-browser / check-client-literals）、
+                               审计（verify-audit / audit-browser / finalize-audit）、打包
                                （pack-all）、发布（bump-version / pin-versions /
                                prepare-publish / publish-npm，npm 调用统一走 npm-cli）、
                                开发实例（dev-setup / dev-start.ps1）、验收（cdp/*）、mock
-                               （mock-tts）、迁移脚本
+                               （mock-tts / gpt-sovits-check）、迁移脚本
 dev/profile/                   隔离开发实例用的 DSH profile（junction 进 .dsh-dev-home）
-docs/                          REPO / TTS / ADAPTATION / VERIFICATION
-packages/*/test/               各包的纯函数单测
+docs/                          ADAPTATION / REFACTOR / VERIFICATION / TTS / TTS-CLOUD / DOCK / REPO
+docs/refactor/baseline/        迁移前冻结产物（灰度回退用，禁止覆盖）
+packages/*/test/               各包的纯函数与契约单测
+audit/                         审计产物落脚点（literal-exceptions.json 为静态文案例外清单，
+                               其余日志与报告由脚本生成、不入库）
 .cnb.yml                       CNB 侧拉取式镜像流水线（见「仓库与镜像」）
 .github/workflows/             发 npm 的 publish-npm（打 tag 触发）
 ```
 
-`node_modules/`、`.dsh-dev-home/`、`.dsh-market-home/`、`.pnpm-store/` 都是本地产物，已 gitignore。
+`node_modules/`、`.dsh-dev-home/`、`.dsh-market-home/`、`.pnpm-store/` 都是本地产物，已 gitignore；
+`audit/`、`docs/refactor/` 下由脚本生成的日志、报告与截图同样不入库（`*.log` 已有忽略规则）。
 
-## 配置
+## 6. 配置
 
-设置 →「Fairy 控制台」把四类配置收在同一页（`settings.section` 只占一个导航格）：
+七个包均声明 `engines.dsh: 0.2.2-rc.5`，安装及启动由宿主执行兼容性门禁；其它宿主版本需要宿主
+自身的显式版本豁免。逐项验收可用一条命令重跑：`node tools/verify-audit.mjs`（使用 Chrome，
+自定义位置设 `CHROME_PATH`；必要时在 `.dsh-dev-home/audit-host` 隔离安装官方鉴权验证包，
+不增加套件的第三方运行时依赖），原始日志落在 `audit/logs/`。
+
+### 6.1 设置页
+
+设置 →「Fairy 控制台」保留一个宿主导航入口，内部用「通用配置 / Fairy 人设 / 语音服务」三个菜单
+组织配置：
 
 | 区块 | 内容 | 存放位置 |
 | --- | --- | --- |
-| HDD 视觉 | 启用 HDD、日间模式、显示主视觉、低功耗、推理滑条用大肥鱼贴图 | `$DSH_HOME/fairy-visual/settings.json` |
-| 身份 | 铃 / 哲 / 自定义（自定义时另有第二助手、家庭成员） | `$DSH_HOME/fairy-identity/identity.json` |
-| 语音服务（TTS） | 协议（`gpt-sovits` / `yovoice`）、`ttsUrl`、`docsUrl`、API Key（可选，Bearer）、参考音频提示文本、参考音频文件（≤24 MB，wav/mp3/flac/ogg/m4a）、yovoice 的模型与音色 id、保存 / 测试连接 / 试听 / 读取引擎模型音色 / 清除 API Key | `$DSH_HOME/fairy-voice/tts-config.json`，音频落在 `$DSH_HOME/fairy-voice/runtime/reference/` |
-| Fairy 人设 | 字数不限的人设正文（留空 = 内置参考人设），可检索并插入 11 份参考语料 | `$DSH_HOME/fairy-persona/persona.json` |
+| HDD 视觉 | 启用 HDD、配色方案（雾银〔默认〕／淡紫，旧亮青配置自动回落到雾银）、显示主视觉、会话浮球（默认开启）、低功耗、推理滑条用大肥鱼贴图；深浅模式跟随宿主，HDD 旁按钮同步切换宿主主题 | `$DSH_HOME/fairy-visual/settings.json` |
+| 身份 | 铃 / 哲 / 自定义（自定义时另有第二助手、家庭成员） | `$DSH_HOME/fairy-visual/identity.json` |
+| 语音服务（TTS） | GPT-SoVITS 一键部署（macOS、Windows x64、Linux），完成后手动启动并自动对接，支持取消 / 停止 / 复用与状态标签；OpenAI 兼容云端 TTS / 硅基流动原始音频复刻，模型与音色 ID、WAV / PCM；合成与探活端点、API Key（Bearer）、准确参考原文与原始文件（≤24 MB）、保存 / 测试连接 / 试听 / 清除 API Key | `$DSH_HOME/fairy-voice/tts-config.json`，音频与托管引擎落在 `$DSH_HOME/fairy-voice/runtime/` |
+| Fairy 人设 | 自定义人设正文（留空 = 内置参考人设），内联选择 4 份在线参考语料，标签可预览、移除与撤销 | `$DSH_HOME/fairy-visual/persona.json` |
 
-页面本身是一张张卡片（HDD 视觉 / 身份与称呼 / 语音服务 / 语音简报 / 人设），每行「标题 + 说明 +
-开关」，一次性配置（端点、鉴权、参考语料）收在可展开的 `连接与鉴权` / `参考语料` 折叠条里——
-设置面板只有约 560px 宽，全展开会把页面撑到三屏，折叠后一屏能看到五张卡片的标题。
+通用配置直接展示五个外观开关与「插件更新」；Fairy 人设包含身份、正文和折叠语料；语音服务从
+本地部署 / 云端 API 选择开始 —— 本地自动对接，自定义服务地址收在默认折叠的「高级设置」，
+云端显示连接、密钥、模型与音色。朗读直接使用提炼后的回答原文，不再调用语音简报。字体、
+14px 设置项、12px 辅助说明、颜色和圆角沿用宿主令牌。支持跨菜单草稿和未保存标记；
+身份 / 外观即时保存，人设 / 语音参数显式保存。选择参考文件后可直接播放原件，合成试听仍通过
+所选引擎。
 
-这几份配置怎么进入模型：
+插件更新的结果保存在当前浏览器中，热重载后恢复显示；需重启、失败与回滚均有提示，查询超时
+可重试，本地来源是否支持在线更新由宿主判断。
+
+### 6.2 配置如何进入模型
 
 - **人设**以 `fairy:persona` **section**（`order: 100`，`interpolate: false`）注入系统提示词，
   `text` 是函数 → **每次组装都会重新求值**，保存后下一条消息即生效，不用重启。
   `/dsh-fairy/persona/probe` 会跑一次真实组装，回报 `sectionNames`、注入长度、身份条款是否命中。
 - **身份**（铃/哲/自定义 + 家庭成员）在合成时以「【本次会话身份】…」追加到人设末尾，由
   `src/persona.js` 的 `identityClause()` 生成，不依赖模型猜称呼。
-- **参考语料**按需插入（单份或全部），上限 400 000 字符；全部插入约 400 KB，token 成本很高，
-  UI 里有明确提示。
+- **参考语料**按随包 `ASSET-BOUNDARIES.json` 的在线允许列表选择与编排，默认编排预算 400 000
+  字符，部署可调整；离线或生成素材不会进入在线提示词。随包可选的在线语料是
+  `behavior/fairy_behavior_rules.json`、`style/fairy_speech_style.json`、
+  `style/fairy_voice_model.json`、`personality/fairy_world_view.json` 四份。
+- **内置人设**已将必要的身份、语气、行为与事实边界精炼进正文，留空即可使用，无需全部插入
+  语料。5 份人设设计与校验资料保留用于人工查阅，不自动运行校验；当前不引入离线构建链或
+  场景检索编译器。自定义正文优先于内置版本，已有自定义人设需恢复默认并保存才会替换。
+
+编辑框底部的「添加语料」展开名称选择区，点选后收起，已添加标签显示在按钮右侧；点击标签可
+预览，× 移除对应语料，删除与恢复默认均可撤销。正文、开关和语料 ID 一次保存，下一条消息生效。
+正文与语料分开存储，删除语料不会修改手写正文；历史上已直接追加进正文的语料文本仍保留在正文中。
+
 - **TTS 地址与鉴权**：界面保存的值**优先于** `DSH_FAIRY_TTS_URL` / `DSH_FAIRY_DOCS_URL` /
   `DSH_FAIRY_TTS_APIKEY`，环境变量只是默认值（`/fairy-voice/config` 的 `env.overridden` 会说明
   当前是否被界面覆盖）。搬运整套配置只需拷贝 `$DSH_HOME/fairy-voice/`。
 - **API Key 只写不读**：`GET /fairy-voice/config` 永远返回 `apiKey: ""`，只给 `apiKeySet` 与末四位
-  掩码 `apiKeyMask`；留空提交表示「保持不变」，清空要点「清除 API Key」（`clearApiKey: true`）。
-  设置后探活与合成请求都带 `Authorization: Bearer <key>`，未设置则完全不带该头（本地
-  GPT-SoVITS 不受影响）。Key 以明文存在 `tts-config.json`（与 `voice-brain.json` 同属本机凭据
-  文件，权限随 `$DSH_HOME`）。
+  掩码 `apiKeyMask`（短密钥完全遮挡）；留空提交表示「保持不变」，清空要点「清除 API Key」
+  （`clearApiKey: true`）。设置后探活与合成请求都带 `Authorization: Bearer <key>`，未设置则完全
+  不带该头（本地 GPT-SoVITS 不受影响）。Key 以明文存在 `tts-config.json`（与 `voice-brain.json`
+  同属本机凭据文件，目录权限 `0700`、文件及临时文件权限 `0600`）。
 
-两种 TTS 协议的差异（`gpt-sovits` 回流 raw PCM、`yovoice` 回流 WAV 走 `decodeAudioData`，
-探活分别看 `/docs` 与 `GET /v1/status`），以及引擎 `/v1/models`、`/v1/voices` 的补全方式，见
-[docs/TTS.md](docs/TTS.md)。
+### 6.3 部署参数
 
-新增的宿主路由：`GET /fairy-voice/config`、`POST /fairy-voice/config/update`、
-`POST /fairy-voice/reference`、`GET /dsh-fairy/persona`、`GET /dsh-fairy/persona/corpus`、
-`GET /dsh-fairy/persona/corpus/file?id=`、`GET /dsh-fairy/persona/probe`。
+参数写在 `cordis.yml` 对应插件配置中，使用 Standard Schema 校验：
 
-## 开发
+| 插件 | 可调部署参数（括号内默认值） |
+| --- | --- |
+| visual | `bodyTimeoutMs`（10000）、`maxBodyBytes`（2097152）、`maxCorpusChars`（400000）、`personaSectionOrder`（100） |
+| balance | `cacheTtlMs`（60000）、`requestTimeoutMs`（10000）、`usdToCnyEstimate`（7.2）、`credentialRef`（DEEPSEEK_API_KEY）、`deepseekProviders`（deepseek）、`holidayYears`（2026）、`publicHolidayDates`（空） |
+| speech | `ttsTimeoutMs`（180000）、`statusTimeoutMs`（3000）、`voiceBriefTimeoutMs`（6500） |
+| dock | `controlTimeoutMs`（10000）、`internalTimeoutMs`（12000）、`commandRescanMs`（5000）、`pollIntervalMs`（800）、`profile`（web）、`playwrightCommand`、`browserExecutable` |
+
+时间单位均为毫秒。未来年份的节假日需要补充并核验，未知计价年份或模型显示估算不完整，
+不会套用旧价格。日统计通过锁内读改写避免跨进程覆盖，同会话事件按序号去重。崩溃遗留锁会
+拒绝继续写入；停止所有共用 home 的实例后清理 `$DSH_HOME/balance-meter-daily.json.lock`
+再启动，避免自动清锁误删新持有者的锁。
+
+GPT-SoVITS 的参考音频复刻、`/tts` 流式 PCM、采样率配置与 `/docs` 探活，见
+[docs/TTS.md](docs/TTS.md)；云端协议与复刻流程见 [docs/TTS-CLOUD.md](docs/TTS-CLOUD.md)。
+
+### 6.4 宿主路由
+
+| 包 | 路由 |
+| --- | --- |
+| visual | `GET/PUT /dsh-fairy/settings?ns=<fairy-visual\|fairy-identity\|fairy-persona>`、`GET /dsh-fairy/diag`、`GET /dsh-fairy/persona`、`GET /dsh-fairy/persona/probe`、`GET /dsh-fairy/persona/corpus`、`GET /dsh-fairy/persona/corpus/file?id=`、`POST /dsh-fairy/report` |
+| speech | `/fairy-voice/config`、`/fairy-voice/config/update`、`/fairy-voice/reference`、`/fairy-voice/engine`、`/fairy-voice/status`、`/fairy-voice/prepare`、`/fairy-voice/tts`、`/fairy-voice/deployment`、`/fairy-voice/brain/status`、`/fairy-voice/brain/config`、`/fairy-voice/brain/brief` |
+| dock | `/browser-dock/state`、`/browser-dock/events`、`/browser-dock/frame`、`/browser-dock/control`（需控制 token 与会话归属，鉴权约定见 [docs/DOCK.md](docs/DOCK.md)） |
+
+## 7. 开发
+
+```sh
+pnpm install                    # 根目录：构建工具链与七个 workspace 包
+pnpm typecheck                  # 存量兼容类型 + 新能力严格契约
+pnpm build                      # 五包 TypeScript/React 前端 → module-loader 产物
+pnpm verify                     # 校验 bundle 形态、id、裸 require 白名单
+pnpm test                       # 各包 test/*.test.js
+pnpm refactor:check             # 类型 + 构建 + 单测 + 静态文案 + 离线打包
+pnpm refactor:check --browser    # 追加真实 Chromium 新旧对照（需本机 Chrome）
+pnpm audit:check                # 追加官方鉴权、浏览器审计与报告检查
+```
+
+隔离开发实例（独立 DSH_HOME，不碰 `~/.dsh`）：
 
 ```powershell
-pnpm install                     # 根目录：构建工具链
-node tools/build-all.mjs         # 只重建有 src/client 的包，其余保留上游预构建产物
-node tools/verify-build.mjs      # 校验 bundle 形态、id、裸 require 白名单
-
-# 隔离开发实例（独立 DSH_HOME，不碰 ~/.dsh）
 node tools/dev-setup.mjs
-pwsh -File tools/dev-start.ps1 -Port 3400            # 起服务并打印带 token 的 URL
+pwsh -File tools/dev-start.ps1 -Port 3400             # 起服务并打印带 token 的 URL
 pwsh -File tools/dev-start.ps1 -Port 3400 -WithChrome  # 同时起 CDP 9222，供 tools/cdp/* 用
 pwsh -File tools/dev-start.ps1 -Port 3400 -WithBalance # 允许余额卡读真实凭据文件（opt-in）
 ```
@@ -157,12 +235,12 @@ pwsh -File tools/dev-start.ps1 -Port 3400 -WithBalance # 允许余额卡读真�
 profile 启动；且 `--profile` 与 `DSH_PROFILE` 不能同时给。
 
 ```powershell
-$env:DSH_HOME='D:\Projects\dsh-fairy-next\.dsh-dev-home'; Remove-Item Env:DSH_PROFILE -ErrorAction SilentlyContinue
+$env:DSH_HOME = Join-Path (Get-Location) '.dsh-dev-home'; Remove-Item Env:DSH_PROFILE -ErrorAction SilentlyContinue
 node node_modules\@deepseek-ai\dsh\lib\bin.js --profile fairy-dev --no-open --port 3400
 # token 在 .dsh-dev-home\boot-NN.log 里：token=([A-Za-z0-9_\-]+)
 ```
 
-从 0.1.1 迁到 0.2.1 时必须改掉的四处不兼容点见 [docs/ADAPTATION.md](docs/ADAPTATION.md)。
+从 0.1.1 迁到 0.2.x 时必须改掉的不兼容点见 [docs/ADAPTATION.md](docs/ADAPTATION.md)。
 
 ### 推理强度座（第三方插件）
 
@@ -172,10 +250,10 @@ node node_modules\@deepseek-ai\dsh\lib\bin.js --profile fairy-dev --no-open --po
 `@ayanehana/dsh-reasoning-effort@0.9.0`（`dev/profile/package.json`，同时列入
 `dsh.profile.bundles`）。
 
-该版本在 0.2.1 上会走「包装原生模型按钮」的分支，而它按 `menu.aria` 这个字典键去匹配原生菜单——
-0.2.1 的原生菜单 aria 是「模型与推理等级」，字典里只有 `model.menuAria`，永远匹配不上，于是推理面板
-静默缺失。参考项目那张 `.re-model-menu` 来自同一份代码的 **fallback** 分支（`AdvancedModelSelect`），
-因此开发环境用一次性补丁让它落到 fallback：
+该版本在 0.2.x 上会走「包装原生模型按钮」的分支，而它按 `menu.aria` 这个字典键去匹配原生菜单
+—— 原生菜单的 aria 是「模型与推理等级」，字典里只有 `model.menuAria`，永远匹配不上，于是推理
+面板静默缺失。参考项目那张 `.re-model-menu` 来自同一份代码的 **fallback** 分支
+（`AdvancedModelSelect`），因此开发环境用一次性补丁让它落到 fallback：
 
 ```powershell
 node tools/patch-reasoning-effort.mjs          # 幂等；重装插件后再跑一次
@@ -187,28 +265,38 @@ node tools/patch-reasoning-effort.mjs --check  # 只检查是否已打
 `container-type:inline-size` 会量到 0 宽而退化成纯图标），以及把推理等级与刻度提到
 WCAG 4.5:1 以上。
 
-## 验收
+## 8. 验收
 
 主题层的每一项结论都有对应的可复跑脚本（真实 Chromium + CDP 数值断言，不是截图目测）：
 
-```powershell
-node tools/cdp/parity.mjs <refUrl> <candUrl>     # 34 项探针对账参考实现与移植版
-node tools/cdp/persona-check.mjs <url>           # 人设 / 身份 / 语料只读不变量
-node tools/cdp/reasoning-check.mjs <url>         # 推理强度座 15 项不变量
-node tools/mock-tts.mjs --port=9881              # 假 TTS，验完整语音链
-```
+| 脚本 | 验什么 |
+| --- | --- |
+| `node tools/cdp/parity.mjs <refUrl> <candUrl>` | 34 项探针逐项对账参考实现与移植版（tokens / 属性 / 计数 / 网格 / 几何 / Hero clip） |
+| `node tools/cdp/persona-check.mjs <url>` | 人设 / 身份 / 语料 / TTS 配置的只读不变量 |
+| `node tools/cdp/reasoning-check.mjs <url>` | 推理强度座 15 项不变量 |
+| `node tools/cdp/settings-check.mjs <url>` | 真实宿主设置面板：三个菜单、插件更新、窄屏不溢出、主题令牌 |
+| `node tools/cdp/zzz-check.mjs [url]` | 低功耗与减动的写入预算、插件更新夹具、主题截图与更新结果 |
+| `node tools/cdp/deployment-check.mjs` | 一键部署按钮、阶段状态、自动端点、停止与重启（替代引擎，不验真实模型） |
+| `node tools/cdp/tts-auth-check.mjs <hostUrl> <mockAuthUrl>` | API Key 落盘、不回显、`Authorization` 头与清除行为 |
+| `node tools/cdp/voice-e2e.mjs <url>` | `/fairy-voice/status` → `/tts` → 实际播放 → 音频控件几何 |
+| `node tools/mock-tts.mjs --port=9881` | GPT-SoVITS 兼容的假 TTS，用来验完整语音链 |
 
-除 `mock-tts` 外都要一个带 CDP 的实例，用 [开发](#开发) 里的 `-WithChrome` 起。
+除 `mock-tts` 外都需要一个能打开的隔离实例：[开发](#7-开发) 里 `dev-start.ps1` 打印的 URL 即可；
+走 CDP 的探针（`parity`、`persona-check` 等）要用 `-WithChrome` 起 9222。
+`gpt-sovits-check.mjs` 会真实下载并安装 GPT-SoVITS（需联网与数 GB 空间），只验启动与合成，
+不评价音色相似度。浏览器路径默认 macOS 的 Google Chrome，其它平台设 `CHROME_PATH`；
+`zzz-check.mjs` 目前仍写死 macOS 路径，跨平台跑之前要先改那一行。
 
 工具清单、一致性现状、已验证行为、差异归因见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。
+浏览器对照与审计的结果写在 `docs/refactor/`、`audit/` 下的本地产物里，由脚本重新生成，不入库。
 
-## 打包与发布
+## 9. 打包与发布
 
 发布到 npmjs 交给 [`.github/workflows/publish-npm.yml`](.github/workflows/publish-npm.yml)：
 **打 tag 就发**，也可以在 GitHub 页面手动跑一次（默认只 dry-run）。
 
 ```powershell
-git tag v0.1.3; git push origin v0.1.3            # tag 跟着锚包版本走，如 v0.1.3
+git tag v0.1.5; git push origin v0.1.5            # tag 跟着锚包版本走，如 v0.1.5
 gh workflow run publish-npm --repo zhileyo/dsh-fairy-next   # 手动：默认 dry_run=true
 gh workflow run publish-npm --repo zhileyo/dsh-fairy-next -f dry_run=false   # 真发
 ```
@@ -216,10 +304,9 @@ gh workflow run publish-npm --repo zhileyo/dsh-fairy-next -f dry_run=false   # �
 工作流顺序：`pnpm install --frozen-lockfile` → `prepare-publish.mjs --dry`（先审计每个包会发
 哪些文件）→ `pin-versions.mjs` → `build-all` → `verify-build` → `pack-all.mjs`（打出七个 tarball
 和 `pack-manifest.json`）→ `publish-npm.mjs --dry-run` 或 `publish-npm.mjs` → 建 GitHub Release
-（只在那次是打 tag 时）。发的是**这一步打出来
-的 tarball**，不是包目录：本地验过的字节就是 registry 收到的字节。顺序是 contracts → visual →
-startup → balance → speech → dock → 锚包（依赖在前）；registry 上已存在的 `name@version`
-直接跳过，所以重复触发是安全的。
+（只在那次是打 tag 时）。发的是**这一步打出来的 tarball**，不是包目录：本地验过的字节就是
+registry 收到的字节。顺序是 contracts → visual → startup → balance → speech → dock → 锚包
+（依赖在前）；registry 上已存在的 `name@version` 直接跳过，所以重复触发是安全的。
 
 Release 页只挂**锚包**那一个附件（用户本来就只装它，六个子包内联在里面），已经存在的 tag
 直接跳过；不装 npm 的人从 [Releases](https://github.com/zhileyo/dsh-fairy-next/releases) 下这一个
@@ -272,7 +359,7 @@ node tools/trust-publisher.mjs --check    # 只读现状
   `node tools/bump-version.mjs <x.y.z>`：它同时改七份 manifest 与锚包的 `^` 范围，之后记得
   `pnpm install --lockfile-only` 并把锁文件一起提交（importers 记的是依赖声明）。锚包声明的范围
   必须覆盖得住这一批发出的版本，否则装上后内部依赖会解析到旧包（原因见
-  [包与目录](#包与目录)）；
+  [包与目录](#5-包与目录)）；
 - **整套零第三方运行时依赖**：七个包的 `dependencies` 只允许指向套件内的包（`peerDependencies`
   是宿主提供的 `@deepseek-ai/cordis`，不算在内）。所以 `bundleDependencies` 内联完六个子包之后，
   锚包的 tarball 就是自足的——装上它不需要再从 registry 解析任何东西（0.1.5 起：朗读用的
@@ -289,8 +376,7 @@ node tools/trust-publisher.mjs --check    # 只读现状
   那是 pnpm 自带的“把当前目录打成包”，会把整个 workspace 打成
   `dsh-fairy-next-workspace-0.0.0.tgz`。
 
-
-## 仓库与镜像
+## 10. 仓库与镜像
 
 | 角色 | 位置 | 谁能写 |
 | --- | --- | --- |
@@ -301,17 +387,17 @@ node tools/trust-publisher.mjs --check    # 只读现状
 git push origin main             # origin = GitHub，只往这里推
 ```
 
-CNB 是**拉取式**镜像：CNB 自己的 `.cnb.yml` 每小时用
+CNB 是**拉取式**镜像：CNB 自己的 `.cnb.yml` 每天 04:00（Asia/Shanghai）用
 [`tencentcom/git-sync`](https://cnb.cool/cnb/plugins/tencentcom/git-sync) 的 pull 模式从 GitHub
 拉取最新提交，也可以在 CNB 页面手动触发一次。GitHub 侧只有一个发 npm 的工作流，不负责镜像，
 也不会反过来推 CNB。
 
 ```yaml
 main:
-  "crontab: 0 * * * *":
-    - name: pull-from-github
+  "crontab: 0 4 * * *":
+    - name: mirror-from-github
       stages:
-        - name: git-sync
+        - name: git-sync (pull)
           image: tencentcom/git-sync
           settings:
             target_url: https://github.com/zhileyo/dsh-fairy-next.git
@@ -325,38 +411,33 @@ GitHub 仓库里——它就是镜像机制本身，不是噪音。
 CNB 得先在分支里读到 `.cnb.yml`，才知道有这条拉取流水线。之后就是纯拉取、每次都是快进，
 **不需要任何 `--force` 推送**。迁移步骤与 `cnb` CLI 用法见 [docs/REPO.md](docs/REPO.md)。
 
-## 待办
+## 11. 待办
 
-- [x] 会话切换 glitch（`dsh-hdd-session-transition`）在 0.2.1 的复验
-- [x] Voice 端到端链路（mock TTS 已验证；换成真实模型只需改 `DSH_FAIRY_TTS_URL`）
-- [x] 市场安装路径（tarball 装进全新 `DSH_HOME`，五个插件全部就位）
-- [x] 单包分发（只装锚包 tarball，六个子包内联在它的 `node_modules/`；`--dump-config` 五行齐、
-      宿主侧四个插件 `apply` 成功、五行客户端 bundle 都被 `/plugins/??` 服务返回 200）
-- [x] 单包分发彻底自足（朗读用的 markdown 提炼器收回套件内，去掉 `mdast-*` 那 59 个传递依赖；
-      `pack-all --install-test` 以 `--offline` 安装并断言顶层只有七个包）
+- [x] 五包前端迁移到 React + TypeScript，`lib/client.js` 全部由构建生成
+- [x] 单包分发：只装锚包 tarball，六个子包内联进它的 `node_modules/`，`--offline` 安装零传递依赖
+- [x] 市场式一键停 / 起（禁用锚包插入的五个 id → 全部下线；恢复后重新上线）
+- [x] 语音服务配置界面、身份条款注入、自定义人设 + 在线语料按允许列表开放
+- [x] 语音端到端链路（mock TTS 已验证；换成真实模型只需改 `DSH_FAIRY_TTS_URL`）
 - [x] 中英 i18n 与 `prefers-reduced-motion` 的逐项回归
-- [x] 三个 UI 缺陷：眼睛大小滑条不生效、输入框选不了模型、头部控件位置/间距
-- [x] 市场式一键停/起（禁用锚包插入的五个 id → 全部下线；恢复后重新上线）
-- [x] 语音服务配置界面（地址 / 参考音频上传 / 提示文本 / 测试连接 / 试听，落盘 + 界面优先于环境变量）
-- [x] 身份设置真正生效（合成到人设末尾，随每次组装求值）
-- [x] 人设配置项（不限字数）+ 参考项目语料全量搬入（11 份，按需插入）
-- [ ] 接真实 TTS 引擎（GPT-SoVITS 零改动，或 IndexTTS2 + 适配器）——见 [docs/TTS.md](docs/TTS.md)
+- [x] 三个 UI 缺陷：眼睛大小滑条不生效、输入框选不了模型、头部控件位置 / 间距
+- [ ] M5 真实宿主灰度验收（零视觉差异 + 全功能矩阵），门槛见 [docs/REFACTOR.md](docs/REFACTOR.md)
+- [ ] 接真实 GPT-SoVITS 引擎，核对版本、音频格式和采样率——见 [docs/TTS.md](docs/TTS.md)
 - [ ] 真正走一遍插件市场的 catalog 安装（当前用 tarball + patch 覆盖层等价验证）
 - [ ] 参考语料的「按需切片」（当前只有整份插入；参考项目由 `fairy-core.runtime` 按场景抽样）
 
-## 贡献
+## 12. 贡献
 
 改动前先读 [AGENTS.md](AGENTS.md)：构建/校验/隔离实例的全部命令、必须守住的运行时契约
 （路由前缀、`localStorage` 键、CSS 前缀、`$DSH_HOME` 目录）、以及 `.cnb.yml` 只能做拉取
 镜像这条硬约束都在那里。
 
-- 开发只推 GitHub：`git push origin main`；CNB 是只读镜像，规则见 [仓库与镜像](#仓库与镜像)。
+- 开发只推 GitHub：`git push origin main`；CNB 是只读镜像，规则见 [仓库与镜像](#10-仓库与镜像)。
 - 提交信息用 conventional commits（`feat:` / `fix:` / `docs:` / `chore:` / `ci:`）。
 - 改主题或布局后跑一次 `node tools/verify-build.mjs`；有 Chromium 时再跑
   `tools/cdp/parity.mjs` 与 `tools/cdp/audit.mjs`（见 [docs/VERIFICATION.md](docs/VERIFICATION.md)）。
 - 问题与建议走 [Issues](https://github.com/zhileyo/dsh-fairy-next/issues)。
 
-## 许可
+## 13. 许可
 
 Apache-2.0，见 [LICENSE](LICENSE)。上游出处、逐项改动（20 条）、第三方组件许可与
 《绝区零》相关名称/形象的使用边界都在 [NOTICE](NOTICE) 里——它就是本仓库唯一的

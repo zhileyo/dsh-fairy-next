@@ -23,9 +23,10 @@
 | `node tools/cdp/voice-e2e.mjs <url>` | `/fairy-voice/status` → `/tts` → 32 kHz 实际播放 → 音频控件几何 |
 | `node tools/cdp/reasoning-check.mjs <url>` | 15 项推理强度座不变量：`.re-model-trigger` 带模型名与等级（非纯图标）、弹窗标题「模型与推理强度」、无档位模型给出原因、切到有档位模型后出现 `.re-advanced` + 4 档滑条、拖动改等级并回读 trigger、刻度与文字对比度 ≥ 4.5、模型列表 12 项、点空白处关闭 |
 | `node tools/cdp/persona-check.mjs <url>` | 13 项只读不变量：人设合成、身份条款、语料清单/读取/路径穿越、**真实组装里是否存在 `fairy:persona`**、TTS 配置与状态 |
-| `node tools/cdp/tts-auth-check.mjs <hostUrl> <mockAuthUrl>` | 15 项 API Key 不变量：落盘、**不回显明文**、掩码末四位、探活与合成是否带 `Authorization: Bearer`、无关保存保留 key、`clearApiKey` 清除后不再发头（临时把端点指向 mock，结束恢复原值） |
-| `node tools/cdp/yovoice-check.mjs <hostUrl> <token> <mockUrl>` | 13 项 yovoice 协议不变量：配置含 `protocol`/`modelId`/`voiceId`、保存后 `protocol=yovoice`、`/v1/status` 的 `ready` 判定、`/fairy-voice/engine` 拉到 models+voices、合成返回 `RIFF` WAV（32 kHz/16-bit）、探活与合成两条都带 `Bearer`、请求体含 modelId/voiceId |
+| `node tools/cdp/tts-auth-check.mjs <hostUrl> <mockAuthUrl>` | 15 项 API Key 不变量：落盘、**不回显明文**、掩码末四位、探活与合成是否带 `Authorization: Bearer`、无关保存保留 key、`clearApiKey` 清除后不再发头（临时把端点指向 mock，结束恢复原值）。语音路由已接入宿主 connection 鉴权，`hostUrl` 需带 dev-start 打印的 token，脚本会先换 API Cookie |
 | `node tools/mock-tts.mjs --port=9881` | GPT-SoVITS 兼容的假 TTS，用来验证整条语音链；`GET /__auth` 回报最近一次收到的 `authorization` 头 |
+| `node tools/cdp/deployment-check.mjs` | 真实 Chromium + React 宿主夹具 + 替代引擎进程：一键按钮、阶段状态、自动端点、探活、停止与重启；不验证真实模型 |
+| `node tools/gpt-sovits-check.mjs` | 在当前 `DSH_HOME` 真实下载并安装 GPT-SoVITS，启动验证后停止；需联网和数 GB 空间，音色效果仍需参考素材试听 |
 | `node tools/parity*` 见上 | — |
 
 ## 一致性现状
@@ -47,7 +48,7 @@
 | --- | --- |
 | 参考少 `data-dsh-fairy-composer-{command,mode,reasoning}-control` 三个标记 | 参考 profile 额外装了 `dsh-reasoning-effort`、模式选择器；本 dev profile 只有 base+web-app+fairy，控件不存在自然无标记 |
 | 参考侧栏无「插件 / 自动化任务」行、设置行为「设置」42px | 参考实例的 profile 未启用这些面板；本实例走官方 panellist 布局（HDD 开/关均一致，非主题改动） |
-| 余额卡 `unavailable` | 0.2.1 的 `.credentials.yaml` 是结构化 `records:` 格式，没有参考实现读取的扁平 `DEEPSEEK_API_KEY`；把结构里的平台 grant token 直接当 API key 请求 `api.deepseek.com/user/balance` 会 401（已实测），所以这是凭据形态问题，参考实例同样 unavailable |
+| 余额卡 `unavailable`（历史审查） | 旧实现仅匹配扁平 YAML，属于插件缺陷。本轮已改为宿主 `credentials.resolve`，支持官方 `refs` 与环境来源；平台 `records` grant 仍不能充当公网 API Key。失败原因、零余额和币种现已独立表达，详见余额包 README |
 | 朗读按钮存在但不出声 | 需要外部本地 TTS 与参考音色样本，仓库不提供；**链路本身已验证**（见 [TTS.md](TTS.md) 与 `tools/cdp/voice-e2e.mjs`） |
 | 我们的模型控件曾是 46×28 图标，参考是 220×28 带模型名的控件 | 那个控件来自参考 profile 里的 `dsh-reasoning-effort`（`re-model-root`），0.2.1 官方的模型入口只有图标（`_7KE1Ra_trigger`，DOM 里没有文字标签）。dev profile 现已装 `@ayanehana/dsh-reasoning-effort@0.9.0` 并让它走 fallback 分支，座位变为 220×28、显示模型名与推理等级，与参考同布局带 |
 
@@ -78,9 +79,9 @@
 | 设置页 TTS 区块 | 真实 UI 上传参考音频：`referencePresent:true`、`referenceBytes:64044`、文件名回显；「测试连接」→「连接正常」；「试听」→ `POST /fairy-voice/tts 200`、43 520 B PCM 并提示「已播放试听」 |
 | 设置页人设区块 | textarea `maxLength = -1`（不限字数）；真实输入 17 字并点「保存人设」→ `/dsh-fairy/persona` 立刻报告 `source:custom`、`chars:61`，提示「已保存，下一条消息生效」 |
 | TTS API Key | 真实 UI 输入并保存 → 宿主 `apiKeySet:true`、`apiKeyMask:••••••••7788`、响应正文无明文；mock 侧 `/__auth` 收到 `Bearer sk-…`（探活与合成两条都带）；点「清除 API Key」→ `apiKeySet:false`、请求不再带该头；15 项不变量由 `tools/cdp/tts-auth-check.mjs` 全绿 |
-| TTS 双协议 | 协议下拉切 `yovoice` 后出现模型/音色字段、「读取引擎模型/音色」从 mock 拉到 `mock-index-tts2` + `mock-voice-001`；「试听」返回 `audio/wav`（38444 B），浏览器 `decodeAudioData` 解码 43 564 B 后 `createBufferSource` 播放并提示「已播放试听」；切回 `gpt-sovits` 后上传控件恢复、模型字段消失；13 项不变量由 `tools/cdp/yovoice-check.mjs` 全绿 |
+| TTS 协议范围 | 当前仅支持 GPT-SoVITS 兼容协议；已移除其他引擎的目录查询、协议切换控件和专项检查脚本。原双协议验收记录不适用于当前版本；PCM 与完整 WAV 的格式解码兼容仍保留 |
+| GPT-SoVITS 一键部署 | 2026-12-03：真实 Chromium 夹具验证按钮、自动端点、停止与重启；Apple Silicon 独立实例真实安装 v2 CPU 引擎，返回 243 244 B WAV，Fairy 代理返回 200 960 B、32 kHz PCM。参考音频由系统语音生成，未评价真人复刻相似度。部署细节见 [TTS.md](TTS.md) |
 | 朗读控制胶囊（两段） | 左段红点 = 自动朗读开关，右段波形 = 语音音量并同时是拖动热区（原生 `range` 是 `opacity:0` 的覆盖层）。TTS 未就绪时：音量仍可拖（`1 → 0.75`、30 → 22 根亮条、`localStorage dsh.fairyVoice.volume=0.75`，刷新后保持），仅自动朗读禁用；胶囊 `data-dsh-fairy-engine-ready="false"`、`title` 显示不可用原因 |
-| 真实 yovoice 引擎 | `GET /fairy-voice/engine` 从 `127.0.0.1:9880` 拉到 1 个模型（`index-2.5-f16`）+ 16 个导入音色（`卡芙卡 • …`、`Fairy • …`）；`/v1/status` 探活 `available:true`；生成时 502 且错误信息带上引擎原话（`语音生成失败：@yovoice.error.generateFailed`） |
 | 右侧边栏原始承载面 | 按用户要求（m06540）撤回右栏蒙板、全屏网格/底色和三态 `ResizeObserver`：参考项目基于 0.1.1、没有 0.2.1 的右栏全屏，不能据此自绘；恢复原生 `_tabHost` 的 `background:var(--dsw-alias-bg-base)`，仅保留右栏 1px 分界线。停靠面板 `[1122,0,918,1200]`，全屏 `[0,0,2040,1200]`；全屏实测深色 `rgb(7,16,28)`、浅色 `rgb(247,250,252)`，均为纯色、无网格，底层对话不再透出 |
 | 模型与推理强度弹窗 | 座位是 `@ayanehana/dsh-reasoning-effort` 的 fallback 组件：`.re-model-trigger` 220×28 @ `[1569,1154]`、文字 `DeepSeek-V4-Pro Max`；弹层 `aria-label="模型与推理强度"`（312 宽），有档位模型显示 `.re-advanced` + `.re-effort-input[max=3]`，无档位模型显示「当前模型未提供推理强度档位」；真实拖拽 `High → Off → Max`，trigger 的 `aria-label` 同步；深色刻度 4.95 / 选中 9.44 / 名称 7.87，浅色 5.87 / 5.82，全部 ≥ 4.5（`tools/cdp/reasoning-check.mjs`） |
 | 推理滑条滑块 | 默认是参考站的白色圆钮（30×30、`border-radius:50%`、紫色辉光），插件自带的「大肥鱼」贴图改为 opt-in：勾选「推理滑条用大肥鱼贴图」后 `.re-effort-knob` 变成 `data:image/png` 贴图、40×55，取消勾选立刻回到圆钮；属性由 `data-dsh-fairy-chibi-thumb` 门控，`utils.js` 的 `MutationObserver` 负责插件后渲染的滑块。8 项不变量见 `.dsh-dev-home/chibi-thumb-check.mjs` |
@@ -100,6 +101,6 @@
 | 启用 HDD 视觉 | `html[data-dsh-fairy-visual]` / `data-dsh-fairy-mode=hdd` 挂卸 |
 | HDD 日间模式 | `theme=light`，`body` 背景 `rgb(247,250,252)`、`label-primary #172531`，与参考浅色配色一致 |
 | 显示 Fairy 主视觉 | 舞台吉祥物显隐 |
+| 主视觉模式 | 固定舞台／浮球；浮球支持拖动、边缘吸附与位置恢复，窗口缩放时避让输入坞与控制区 |
 | 低功耗模式 | `power-mode=low-power`，吉祥物 `[data-low-power]` 生效，装饰动画停 |
 | Fairy 当前将我识别为 | 铃 / 哲 / 自定义（`fairy-identity` 命名空间持久化） |
-
