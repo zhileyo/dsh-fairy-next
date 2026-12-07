@@ -19,7 +19,9 @@ function createFairyDiagnostics(moduleName, sink = console) {
     if (normalizedError) {
       const signature = `${operation}:${normalizedError.code || normalizedError.message}`;
       const now = Date.now();
+      for (const [key, time] of recentErrors) if (now - time >= 60_000) recentErrors.delete(key);
       if (now - (recentErrors.get(signature) || 0) < 60_000) return null;
+      if (recentErrors.size >= 256) recentErrors.delete(recentErrors.keys().next().value);
       recentErrors.set(signature, now);
     }
     const record = { schema: 1, timestamp: new Date().toISOString(), level, module: moduleName, operation, event, context: sanitize(context), ...(normalizedError ? { error: normalizedError } : {}), ...(Number.isFinite(durationMs) ? { duration_ms: Number(durationMs.toFixed(3)) } : {}) };

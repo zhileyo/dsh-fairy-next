@@ -44,7 +44,9 @@ export function createFairyDiagnostics(moduleName, {
     if (normalizedError) {
       const signature = `${operation}:${normalizedError.code || normalizedError.message}`;
       const now = Date.now();
+      for (const [key, time] of recentErrors) if (now - time >= dedupeWindowMs) recentErrors.delete(key);
       if (now - (recentErrors.get(signature) || 0) < dedupeWindowMs) return null;
+      if (recentErrors.size >= 256) recentErrors.delete(recentErrors.keys().next().value);
       recentErrors.set(signature, now);
     }
     const record = {

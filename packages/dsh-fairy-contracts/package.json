@@ -4,20 +4,32 @@
   "description": "Immutable contracts shared by the Fairy DSH plugins (no DOM, no network, no storage).",
   "type": "module",
   "main": "./index.js",
+  "engines": {
+    "dsh": "0.2.2-rc.5",
+    "node": ">=22.12.0"
+  },
   "exports": {
     ".": "./index.js",
     "./client-dom": "./client-dom.cjs",
-    "./client-diagnostics": "./client-diagnostics.cjs",
+    "./client-diagnostics": {
+      "types": "./client-diagnostics.d.cts",
+      "default": "./client-diagnostics.cjs"
+    },
     "./diagnostics": "./diagnostics.js",
     "./types": "./types.d.ts",
+    "./client-services": {
+      "types": "./client-services.ts"
+    },
     "./package.json": "./package.json"
   },
   "files": [
     "index.js",
     "client-dom.cjs",
     "client-diagnostics.cjs",
+    "client-diagnostics.d.cts",
     "diagnostics.js",
-    "types.d.ts"
+    "types.d.ts",
+    "client-services.ts"
   ],
   "keywords": [
     "dsh",
