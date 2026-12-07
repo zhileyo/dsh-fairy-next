@@ -1,3 +1,5 @@
+import { boundCloudVoice } from './tts-config.js';
+import { isCloudTts } from './cloud-voice.js';
 /* Local TTS transport and PCM forwarding have no route or settings ownership. */
 export function createPcmStreamHandler() {
   return {
@@ -37,26 +39,9 @@ export function createPcmStreamHandler() {
   };
 }
 
-async function localFetch(url, options, timeoutMs, parentSignal) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort('timeout'), timeoutMs);
-  const onAbort = () => controller.abort(parentSignal?.reason || 'client-aborted');
-  if (parentSignal?.aborted) onAbort();
-  else parentSignal?.addEventListener('abort', onAbort, { once: true });
-  try {
-    return await fetch(url, { ...options, signal: controller.signal });
-  } catch (error) {
-    if (controller.signal.aborted) throw Object.assign(new Error(String(controller.signal.reason)), { code: controller.signal.reason });
-    throw Object.assign(new Error('local service unavailable'), { code: 'local-service-unavailable' });
-  } finally {
-    clearTimeout(timer);
-    parentSignal?.removeEventListener('abort', onAbort);
-  }
-}
-
 /* A streaming response is active after fetch() resolves, so release() owns
  * the parent abort bridge until its consumer has finished with the PCM body. */
-function openLocalStream(url, options, timeoutMs, parentSignal) {
+function openLocalStream(url, options, timeoutMs, parentSignal, fetchImpl = fetch) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort('timeout'), timeoutMs);
   const onAbort = () => controller.abort(parentSignal?.reason || 'client-aborted');
@@ -66,7 +51,7 @@ function openLocalStream(url, options, timeoutMs, parentSignal) {
     clearTimeout(timer);
     parentSignal?.removeEventListener('abort', onAbort);
   };
-  return fetch(url, { ...options, signal: controller.signal }).catch((error) => {
+  return fetchImpl(url, { ...options, signal: controller.signal }).catch((error) => {
     release();
     if (controller.signal.aborted) throw Object.assign(new Error(String(controller.signal.reason)), { code: controller.signal.reason });
     throw Object.assign(new Error('local service unavailable'), { code: 'local-service-unavailable' });
@@ -80,6 +65,7 @@ export function createLocalTtsTransport({
   referenceAudioPath,
   referencePrompt,
   resolveConfig,
+  validateReference,
   ttsTimeoutMs,
   statusTimeoutMs,
 } = {}) {
@@ -88,57 +74,55 @@ export function createLocalTtsTransport({
   const current = () => (typeof resolveConfig === 'function'
     ? resolveConfig()
     : { ttsUrl, docsUrl, referenceAudioPath, referencePrompt });
-  const fetchStatus = (url, options, timeoutMs, signal) => fetchImpl === fetch
-    ? localFetch(url, options, timeoutMs, signal)
-    : fetchImpl(url, options);
-  const stream = (url, options, timeoutMs, signal) => fetchImpl === fetch
-    ? openLocalStream(url, options, timeoutMs, signal)
-    : fetchImpl(url, { ...options, signal }).then((response) => ({ response, release: null }));
+  const stream = (url, options, timeoutMs, signal) => openLocalStream(url, options, timeoutMs, signal, fetchImpl);
   /* Engines that need a token get it as a Bearer header; unset means no header,
    * so a plain local GPT-SoVITS install keeps working unchanged. */
   const authHeaders = (config) => {
     const key = typeof config?.apiKey === 'string' ? config.apiKey.trim() : '';
     return key ? { authorization: `Bearer ${key}` } : {};
   };
-  /* Two request shapes share one transport: the reference implementation's
-   * GPT-SoVITS body, and the local yovoice engine (IndexTTS family), which
-   * answers with a finished WAV instead of a raw PCM stream. */
-  const isYovoice = (config) => config?.protocol === 'yovoice';
   const gptSovitsBody = (text, config) => ({ text, text_lang: 'zh', ref_audio_path: config.referenceAudioPath, prompt_text: config.referencePrompt, prompt_lang: 'zh', text_split_method: 'cut5', batch_size: 1, media_type: 'raw', streaming_mode: 1, fragment_interval: 0.14, parallel_infer: false });
-  const yovoiceBody = (text, config) => {
-    const body = { text };
-    for (const [field, key] of [['modelId', 'modelId'], ['voiceId', 'voiceId'], ['referenceText', 'referenceText']]) {
-      const value = typeof config?.[field] === 'string' ? config[field].trim() : '';
-      if (value) body[key] = value;
+  const localTtsRequest = (text, config) => {
+    let body = gptSovitsBody(text, config);
+    if (isCloudTts(config)) {
+      const voice = config.voiceMode === 'clone' ? boundCloudVoice(config) : config.voice;
+      if (!config.model || !voice) throw Object.assign(new Error('请配置模型和音色；复刻模式需要先上传素材创建音色'), { code: 'cloud-voice-missing' });
+      body = { model: config.model, input: text, voice, response_format: config.responseFormat };
+      if (config.protocol === 'siliconflow' && config.responseFormat === 'pcm') {
+        if (![8000, 16000, 24000, 32000, 44100].includes(config.rawSampleRate)) throw Object.assign(new Error('PCM 采样率不受支持'), { code: 'tts-config-invalid' });
+        body.sample_rate = config.rawSampleRate;
+      }
     }
-    return body;
-  };
-  const localTtsRequest = (text, config) => ({
+    return {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders(config) },
-    body: JSON.stringify(isYovoice(config) ? yovoiceBody(text, config) : gptSovitsBody(text, config)),
-  });
+    body: JSON.stringify(body),
+    redirect: 'error',
+  }; };
   return {
-    status(signal) {
-      const config = current();
-      return fetchStatus(config.docsUrl, { method: 'GET', headers: authHeaders(config) }, statusTimeoutMs, signal).then(async (response) => {
-        if (!response.ok) throw new Error(`Fairy status returned ${response.status}`);
-        /* yovoice reports engine health in the body: a 200 with ready:false means
-         * the service is up but the engine cannot synthesize right now. */
-        if (!isYovoice(config)) return { available: true, reason: null };
-        let payload = null;
-        try {
-          payload = await response.json();
-        } catch {
-          throw new Error('Fairy status returned a non-JSON body');
+    async status(signal, override) {
+      const config = override || current();
+      const { response, release } = await stream(config.docsUrl, { method: 'GET', headers: authHeaders(config) }, statusTimeoutMs, signal);
+      try {
+        if (!response.ok) throw Object.assign(new Error(`Fairy status returned ${response.status}`), { code: 'status-http', status: response.status });
+        await response.body?.cancel();
+        if (!isCloudTts(config) && validateReference) {
+          try { await validateReference(config); }
+          catch (error) {
+            if (error.code !== 'reference-audio-unavailable') throw error;
+            return { available: true, reason: null, note: '连接正常；参考音频未上传或已丢失，请上传素材后试听' };
+          }
         }
-        if (payload?.ready === true) return { available: true, reason: null };
-        return { available: false, reason: `yovoice 未就绪（${payload?.activity?.errorCode || payload?.engineVersion || 'unknown'}）` };
-      });
+        return { available: true, reason: null, ...(isCloudTts(config) ? { note: '鉴权探活通过；模型与音色请用试听验证' } : {}) };
+      } finally { release(); }
     },
-    stream(text, signal) {
-      const config = current();
-      return stream(config.ttsUrl, localTtsRequest(text, config), ttsTimeoutMs, signal);
+    stream(text, signal, override) {
+      const config = override || current();
+      if (!isCloudTts(config)) validateReference?.(config);
+      return stream(config.ttsUrl, localTtsRequest(text, config), ttsTimeoutMs, signal).then((result) => ({
+        ...result, audioFormat: isCloudTts(config) ? config.responseFormat : 'pcm',
+        sampleRate: config.protocol === 'openai' ? 24000 : config.rawSampleRate || 32000,
+      }));
     },
   };
 }

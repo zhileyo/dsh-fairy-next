@@ -17,7 +17,7 @@ export function createVoiceBriefFallback({
 
   return async function createVoiceBrief(markdown, apiKey, fetchImpl = fetch, signal) {
     // Only speech-worthy prose crosses the optional cloud boundary.
-    const source = markdownToSpeechText(markdown) || String(markdown || '').trim();
+    const source = markdownToSpeechText(markdown);
     if (!source) return '';
     if (Array.from(source).length > maxInputLength) {
       throw Object.assign(new Error('voice-brief-input-too-large'), { code: 'voice-brief-input-too-large' });

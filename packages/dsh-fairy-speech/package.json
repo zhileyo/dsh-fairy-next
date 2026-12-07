@@ -15,6 +15,7 @@
       "inject": [
         "@deepseek-ai/dsh-client-connection",
         "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-session",
         "@deepseek-ai/dsh-client-ui-settings",
         "@deepseek-ai/dsh-client-ui-conversation",
         "@deepseek-ai/dsh-client-ui-primitives"
@@ -25,9 +26,10 @@
     "dsh-fairy-contracts": "^0.1.5"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.0.5"
+    "@deepseek-ai/cordis": "~4.1.0"
   },
   "engines": {
+    "dsh": "0.2.2-rc.5",
     "node": ">=22.12.0"
   },
   "files": [
@@ -38,8 +40,7 @@
     "dsh-plugin",
     "tts",
     "voice",
-    "gpt-sovits",
-    "index-tts"
+    "gpt-sovits"
   ],
   "author": "zhileyo",
   "license": "Apache-2.0",

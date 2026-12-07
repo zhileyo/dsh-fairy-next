@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import test from 'node:test';
+import { readModernClient } from '../../../tools/client-source.mjs';
 
-const clientSource = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8');
+const clientSource = await readModernClient(new URL('../lib/client.js', import.meta.url));
 
 function loadRequestScope() {
   const start = clientSource.indexOf('function createVoiceRequestScope()');

@@ -7,7 +7,7 @@
  * 不需要完整语法树，所以这里按行做一遍就够，整套随之变成零第三方运行时依赖。
  *
  * 取舍（与 mdast 的差异都写在这里，改之前先想清楚是不是真的需要）：
- * - 围栏代码块、表格、图片、行内代码不朗读；行内 HTML 只去掉标签本身、保留文字；
+ * - 围栏代码块、表格、图片不朗读；短行内文件名、路径和单位保留，命令与表达式跳过；
  * - 4 空格缩进的「缩进代码块」当普通段落念（mdast 会跳过）；助手回复里几乎不出现，
  *   而把它当成代码块反而会吞掉列表里的续行；
  * - 块级 HTML 容器（`<details>` 那类）只跳过标签行，里面的文字照念。
@@ -26,8 +26,25 @@ const HTML_LINE = /^ {0,3}(?:<!--[\s\S]*?-->|<[^>]+>)(?:\s*<[^>]+>)*\s*$/;
 const ESCAPED_PUNCTUATION = /\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g;
 const ESCAPE_TOKEN = /\u0000(\d+)\u0001/g;
 
-/** 行内代码整段不念：换成空格，避免左右两个词粘成一个。 */
-function dropInlineCode(text) {
+/** 先分类再改写，避免把命令、网址或算式误当作文件路径。 */
+export function speakInlineCode(raw) {
+  const code = String(raw ?? '').trim();
+  if (!code || code.length > 100 || /^(?:https?:|ftp:|www\.|mailto:)/i.test(code)) return '';
+  if (/\s--?[A-Za-z]/.test(code) || /^(?:node|python\d*|uv|npm|pnpm|npx|git|cp|mv|rm|curl|wget|cat|sh|bash|pwsh)\s/i.test(code)) return '';
+  if (/^\d{4}[-/]\d{1,2}[-/]\d{1,2}$/.test(code)
+    || /^\d+(?:\.\d+)?\s*(?:km\/h|m\/s|ms|s|min|kg|mg|km|cm|mm|KB|MB|GB|Hz|kHz|MHz|GHz)$/i.test(code)
+    || /^(?:km\/h|m\/s)$/.test(code)) return code;
+  const file = /^[\p{L}\p{N}_ .-]+\.(?:md|txt|json|yaml|yml|toml|ini|js|mjs|cjs|ts|tsx|py|ps1|sh|exe|wav|mp3|mp4|png|jpg|webp|pdf|zip|onnx|pth|ckpt|safetensors)$/iu;
+  const path = /^(?:[A-Za-z]:[\\/]|\.{1,2}[\\/]|~[\\/]|\/|\\\\)/.test(code);
+  if (!file.test(code) && !path) return '';
+  // 只接受路径字符，shell 操作符与括号不进入朗读。
+  if (!/^[\p{L}\p{N}_ .:/\\-]+$/u.test(code)) return '';
+  return code.replace(/^([A-Za-z]):[\\/]+/, (_match, drive) => `${drive.toUpperCase()}盘 `)
+    .replace(/[\\/]+/g, ' ').replace(/_+/g, ' ')
+    .replace(/\.(?=[\p{L}\p{N}])/gu, '点').replace(/\s+/g, ' ').trim();
+}
+
+function replaceInlineCode(text) {
   let output = '';
   let index = 0;
   while (index < text.length) {
@@ -45,7 +62,7 @@ function dropInlineCode(text) {
       index += run;
       continue;
     }
-    output += ' ';
+    output += ` ${speakInlineCode(text.slice(index + run, close))} `;
     index = close + run;
   }
   return output;
@@ -72,7 +89,7 @@ export function stripInlineMarkup(raw) {
     .replace(/\[([^\]]*)\]\[[^\]]*\]/g, '$1')
     .replace(/<((?:https?|ftp):\/\/[^>\s]+)>/g, '$1')
     .replace(/<([\w.+-]+@[\w.-]+\.[A-Za-z]{2,})>/g, '$1');
-  text = dropInlineCode(text)
+  text = replaceInlineCode(text)
     .replace(/<\/?[A-Za-z][^>]*>/g, ' ')
     .replace(/\*\*([^\s*][^*]*?)\*\*/g, '$1')
     .replace(/(?<![\w])__([^\s_][^_]*?)__(?![\w])/g, '$1')
@@ -127,12 +144,17 @@ export function extractSpeechText(markdown) {
   };
 
   for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index];
+    const originalLine = lines[index];
+    let containerLine = originalLine;
+    while (BLOCK_QUOTE.test(containerLine)) containerLine = containerLine.replace(BLOCK_QUOTE, '');
+    // 围栏先剥离引用/列表容器再识别，代码体不会经正文分支重新进入朗读。
+    const fenceLine = LIST_ITEM.test(containerLine) ? containerLine.replace(LIST_ITEM, '') : containerLine.trimStart();
+    const line = originalLine;
     if (fence !== null) {
-      if (isFenceClose(line, fence)) fence = null;
+      if (isFenceClose(fenceLine, fence)) fence = null;
       continue;
     }
-    const fenceOpen = FENCE_OPEN.exec(line);
+    const fenceOpen = FENCE_OPEN.exec(fenceLine);
     if (fenceOpen !== null) {
       flush();
       fence = { char: fenceOpen[1][0], length: fenceOpen[1].length };
@@ -165,14 +187,14 @@ export function extractSpeechText(markdown) {
       flush();
       continue;
     }
-    if (BLOCK_QUOTE.test(line)) {
-      let quoted = line;
+    if (BLOCK_QUOTE.test(originalLine)) {
+      let quoted = originalLine;
       while (BLOCK_QUOTE.test(quoted)) quoted = quoted.replace(BLOCK_QUOTE, '');
       addLine('quote', stripInlineMarkup(quoted));
       continue;
     }
-    if (LIST_ITEM.test(line)) {
-      addBlock(stripInlineMarkup(line.replace(LIST_ITEM, '').replace(TASK_BOX, '')));
+    if (LIST_ITEM.test(originalLine)) {
+      addBlock(stripInlineMarkup(originalLine.replace(LIST_ITEM, '').replace(TASK_BOX, '')));
       bufferKind = 'item';
       continue;
     }
@@ -188,7 +210,7 @@ export function extractSpeechText(markdown) {
     const body = FOOTNOTE_DEFINITION.test(line) ? line.replace(FOOTNOTE_DEFINITION, '') : line;
     const text = stripInlineMarkup(body).replace(/\\$/, '');
     /* 列表项的续行有缩进，属于同一个块；不缩进就是新段落。 */
-    if (bufferKind === 'item' && /^\s{2,}/.test(line)) {
+    if (bufferKind === 'item' && /^\s{2,}/.test(originalLine)) {
       buffer.push(text);
       continue;
     }

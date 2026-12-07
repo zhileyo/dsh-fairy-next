@@ -1,21 +1,24 @@
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { chmod, mkdir, open, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { dirname, extname, join } from 'node:path';
+import { chmod, mkdir, open, readFile, unlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { createLocalTtsTransport, createPcmStreamHandler } from './server/local-tts-proxy.js';
 import {
-  authorizationHeader,
   describeTtsConfig,
-  engineApiBase,
+  assertLocalReferenceAudio,
   readTtsConfigSync,
   referenceAudioPath,
   referencePromptText,
   saveReferenceAudio,
   writeTtsConfig,
+  previewTtsConfig,
 } from './server/tts-config.js';
 import { createVoiceBriefFallback, createVoiceBrainServerBoundary } from './server/voice-brief-fallback.js';
 import { extractSpeechText } from './server/markdown-speech.js';
 import { createFairyDiagnostics } from 'dsh-fairy-contracts/diagnostics';
+import { replaceFile, serializeFile } from './server/private-store.js';
+import { createTtsDeployment } from './server/tts-deploy.js';
+import { uploadCloudVoice } from './server/cloud-voice.js';
 
 // ported: the upstream GPT-SoVITS endpoint is overridable so the same build can
 // talk to another GPT-SoVITS-compatible server (or a mock) without editing code.
@@ -38,6 +41,20 @@ const MAX_VOICE_BRIEF_OUTPUT_LENGTH = 260;
 const DEEPSEEK_V4_FLASH_MODEL = 'deepseek-v4-flash';
 const DEEPSEEK_CHAT_COMPLETIONS_URL = 'https://api.deepseek.com/chat/completions';
 const VOICE_BRAIN_CONFIG_PATH = join(FAIRY_DSH_HOME, 'fairy-voice', 'voice-brain.json');
+export const Config = {
+  '~standard': {
+    version: 1, vendor: 'dsh-fairy-speech',
+    validate(input) {
+      const value = { ttsTimeoutMs: TTS_TIMEOUT_MS, statusTimeoutMs: STATUS_TIMEOUT_MS, voiceBriefTimeoutMs: VOICE_BRIEF_TIMEOUT_MS, ...(input ?? {}) };
+      const issues = [];
+      if (input != null && (typeof input !== 'object' || Array.isArray(input))) issues.push({ message: '配置必须是对象' });
+      for (const [field, max] of [['ttsTimeoutMs', 600_000], ['statusTimeoutMs', 30_000], ['voiceBriefTimeoutMs', 60_000]]) {
+        if (!Number.isInteger(value[field]) || value[field] < 100 || value[field] > max) issues.push({ message: `${field} 超出范围`, path: [field] });
+      }
+      return issues.length ? { issues } : { value };
+    },
+  },
+};
 function safeText(value) {
   return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
 }
@@ -73,7 +90,7 @@ export async function writePrivateJson(file, value) {
     await fileHandle.writeFile(`${JSON.stringify(value, null, 2)}\n`, 'utf8');
     await fileHandle.close();
     fileHandle = null;
-    await rename(temporaryPath, file);
+    await replaceFile(temporaryPath, file);
     committed = true;
     await chmod(file, 0o600);
   } finally {
@@ -91,11 +108,13 @@ export async function writePrivateJson(file, value) {
 }
 
 async function writeVoiceBrainConfig(apiKey) {
-  await writePrivateJson(VOICE_BRAIN_CONFIG_PATH, { version: 1, deepseekApiKey: apiKey });
+  await serializeFile(VOICE_BRAIN_CONFIG_PATH, () => writePrivateJson(VOICE_BRAIN_CONFIG_PATH, { version: 1, deepseekApiKey: apiKey }));
 }
 
 async function clearVoiceBrainConfig() {
-  try { await unlink(VOICE_BRAIN_CONFIG_PATH); } catch (error) { if (error?.code !== 'ENOENT') throw error; }
+  await serializeFile(VOICE_BRAIN_CONFIG_PATH, async () => {
+    try { await unlink(VOICE_BRAIN_CONFIG_PATH); } catch (error) { if (error?.code !== 'ENOENT') throw error; }
+  });
 }
 
 const ROMAN_VALUES = { I: 1, V: 5, X: 10, L: 50, C: 100, D: 500, M: 1000 };
@@ -171,12 +190,11 @@ const UNIT_WORDS = {
 
 function replaceRomanNumerals(text) {
   let output = [...text].map((char) => ROMAN_CHARS.get(char) || char).join('');
-  // Only convert standalone multi-character Roman numerals. This avoids
-  // turning ordinary Latin words such as "C" or "IVF" into numbers.
-  return output.replace(/(?<![A-Za-z])([IVXLCDM]{2,})(?![A-Za-z])/gi, (match) => {
-    const upper = match.toUpperCase();
-    const value = romanToNumber(upper);
-    return value >= 1 && value <= 3999 ? numberToChinese(value) : match;
+  // 拉丁字母仅在明确编号语境且满足规范罗马数字语法时转换。
+  return output.replace(/(第|章节\s*|Chapter\s+|Part\s+|Section\s+)([IVXLCDM]+)(?![A-Za-z])/g, (match, prefix, numeral) => {
+    if (!/^M{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$/.test(numeral)) return match;
+    const value = romanToNumber(numeral);
+    return value >= 1 && value <= 3999 ? `${prefix}${numberToChinese(value)}` : match;
   });
 }
 
@@ -187,6 +205,7 @@ function replaceRomanNumerals(text) {
  */
 export function normalizeSpeechText(value) {
   let text = String(value || '')
+    .replace(/[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩⅪⅫⅰⅱⅲⅳⅴⅵⅶⅷⅸⅹ]/g, (char) => ROMAN_CHARS.get(char))
     .replace(/m²/g, 'm2').replace(/m³/g, 'm3')
     .replace(/²/g, '平方').replace(/³/g, '立方').replace(/¹/g, '一')
     .normalize('NFKC')
@@ -365,7 +384,7 @@ function publicError(code) {
     'text-too-large': `Text must not exceed ${MAX_TTS_TEXT_LENGTH} characters.`,
     'invalid-json': 'Invalid request.',
     'local-service-unavailable': '本地 Fairy 服务未启动。',
-    'local-service-failed': '本地 Fairy 服务未能生成音频。',
+    'local-service-failed': '语音服务未能生成音频。',
     timeout: '本地 Fairy 生成超时。',
     'client-aborted': 'Request cancelled.',
     'voice-brief-unconfigured': '请先在 Fairy Voice Brain 设置中配置 DeepSeek API Key。',
@@ -378,12 +397,14 @@ function publicError(code) {
     'tts-config-failed': 'TTS 配置读写失败。',
     'reference-audio-missing': '请选择要上传的参考音频文件。',
     'reference-audio-too-large': '参考音频过大（上限 24 MB）。',
+    'reference-audio-invalid': '参考文件不是有效的受支持音频，请上传干净的音频片段。',
+    'reference-audio-unavailable': '参考音频不存在或无法读取，请重新上传参考音频，并填写准确原文。',
   };
   return { code, message: messages[code] || messages['local-service-failed'] };
 }
 
 function statusFor(code) {
-  if (['empty-text', 'text-too-large', 'invalid-json', 'voice-brief-input-too-large', 'tts-config-invalid', 'reference-audio-missing', 'reference-audio-too-large'].includes(code)) return 400;
+  if (['empty-text', 'text-too-large', 'invalid-json', 'voice-brief-input-too-large', 'tts-config-invalid', 'reference-audio-missing', 'reference-audio-too-large', 'reference-audio-invalid', 'reference-audio-unavailable'].includes(code)) return 400;
   if (['voice-brief-unconfigured', 'voice-brief-config-invalid'].includes(code)) return 422;
   if (code === 'client-aborted') return 499;
   if (code === 'local-service-unavailable') return 503;
@@ -429,20 +450,20 @@ function createSentencePreparation() {
   };
 }
 
-const createVoiceBrief = createVoiceBriefFallback({
-  markdownToSpeechText,
-  maxInputLength: MAX_VOICE_BRIEF_INPUT_LENGTH,
-  maxOutputLength: MAX_VOICE_BRIEF_OUTPUT_LENGTH,
-  timeoutMs: VOICE_BRIEF_TIMEOUT_MS,
-  model: DEEPSEEK_V4_FLASH_MODEL,
-  endpoint: DEEPSEEK_CHAT_COMPLETIONS_URL,
-});
-
-export function createFairyVoiceHandlers({ fetchImpl = fetch, readConfig = readVoiceBrainConfig, writeConfig = writeVoiceBrainConfig, clearConfig = clearVoiceBrainConfig } = {}) {
+export function createFairyVoiceHandlers({ fetchImpl = fetch, readConfig = readVoiceBrainConfig, writeConfig = writeVoiceBrainConfig, clearConfig = clearVoiceBrainConfig, deployment = createTtsDeployment(), validateReference = assertLocalReferenceAudio, config } = {}) {
+  const checked = Config['~standard'].validate(config);
+  if (checked.issues) throw new TypeError(checked.issues.map((item) => item.message).join('；'));
+  const { ttsTimeoutMs, statusTimeoutMs, voiceBriefTimeoutMs } = checked.value;
   const sentencePreparation = createSentencePreparation();
+  const temporaryConfig = (patch) => {
+    if (patch === undefined) return undefined;
+    const value = previewTtsConfig(patch);
+    return { ...value, referenceAudioPath: referenceAudioPath(value), referencePrompt: referencePromptText(value) };
+  };
   const pcmStreamHandler = createPcmStreamHandler();
   const localTtsTransport = createLocalTtsTransport({
     fetchImpl,
+    validateReference,
     ttsUrl: LOCAL_TTS_URL,
     docsUrl: LOCAL_DOCS_URL,
     referenceAudioPath: REFERENCE_AUDIO_PATH,
@@ -450,21 +471,24 @@ export function createFairyVoiceHandlers({ fetchImpl = fetch, readConfig = readV
     resolveConfig: () => {
       const config = readTtsConfigSync();
       return {
+        ...config,
         protocol: config.protocol,
         ttsUrl: config.ttsUrl,
         docsUrl: config.docsUrl,
         referenceAudioPath: referenceAudioPath(config),
         referencePrompt: referencePromptText(config),
         apiKey: config.apiKey,
-        modelId: config.modelId,
-        voiceId: config.voiceId,
+        rawSampleRate: config.rawSampleRate,
       };
     },
-    ttsTimeoutMs: TTS_TIMEOUT_MS,
-    statusTimeoutMs: STATUS_TIMEOUT_MS,
+    ttsTimeoutMs,
+    statusTimeoutMs,
   });
   const voiceBrainBoundary = createVoiceBrainServerBoundary({
-    createBrief: createVoiceBrief,
+    createBrief: createVoiceBriefFallback({
+      markdownToSpeechText, maxInputLength: MAX_VOICE_BRIEF_INPUT_LENGTH, maxOutputLength: MAX_VOICE_BRIEF_OUTPUT_LENGTH,
+      timeoutMs: voiceBriefTimeoutMs, model: DEEPSEEK_V4_FLASH_MODEL, endpoint: DEEPSEEK_CHAT_COMPLETIONS_URL,
+    }),
     fetchImpl,
     readConfig,
     writeConfig,
@@ -478,7 +502,22 @@ export function createFairyVoiceHandlers({ fetchImpl = fetch, readConfig = readV
   let activeTtsController = null;
   const activeControllers = new Set();
   return {
+    resumeDeployment: () => deployment.resume(),
+    deployment: async (req, res) => {
+      try {
+        if (req.method === 'GET') return sendJson(res, 200, { ok: true, value: await deployment.snapshot() });
+        if (req.method !== 'POST') return sendJson(res, 405, { error: { message: '仅支持 GET / POST' } });
+        const body = await readJson(req, 1000);
+        if (!['deploy', 'start', 'stop'].includes(body?.action)) return sendJson(res, 400, { error: { message: '部署操作无效' } });
+        sendJson(res, 200, { ok: true, value: await deployment[body.action](body.engine) });
+      } catch (error) {
+        // 原始错误可能含本机路径与命令输出；详情只进宿主日志，响应给稳定文案。
+        diagnostics.warn('tts.deployment', {}, error);
+        sendJson(res, 400, { error: { code: 'deployment-failed', message: '部署操作失败，详情见宿主日志' } });
+      }
+    },
     dispose: () => {
+      deployment.dispose();
       for (const controller of activeControllers) controller.abort('disposed');
       activeControllers.clear();
       activeTtsController = null;
@@ -503,6 +542,25 @@ export function createFairyVoiceHandlers({ fetchImpl = fetch, readConfig = readV
       }
     },
     ttsReference: async (req, res) => {
+      if (req.method === 'GET' || req.method === 'HEAD') {
+        try {
+          // 只读取已配置的素材，不接受请求参数指定文件路径。
+          const path = referenceAudioPath(readTtsConfigSync());
+          const audio = await readFile(path);
+          const type = { '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.flac': 'audio/flac', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4' }[extname(path).toLowerCase()] || 'application/octet-stream';
+          res.writeHead(200, { 'Content-Type': type, 'Content-Length': audio.length, 'Cache-Control': 'no-store' });
+          res.end(req.method === 'HEAD' ? undefined : audio);
+        } catch {
+          sendJson(res, 404, { error: publicError('reference-audio-unavailable') });
+        }
+        return;
+      }
+      const controller = new AbortController();
+      activeControllers.add(controller);
+      const disconnect = () => controller.abort('client-aborted');
+      const close = () => { if (!res.writableEnded) disconnect(); };
+      req.once?.('aborted', disconnect);
+      res.once?.('close', close);
       try {
         const body = await readJson(req, 40_000_000);
         const saved = await saveReferenceAudio({
@@ -510,57 +568,48 @@ export function createFairyVoiceHandlers({ fetchImpl = fetch, readConfig = readV
           filename: body?.filename,
           promptText: body?.promptText,
         });
+        await uploadCloudVoice(saved, { fetchImpl, signal: controller.signal, timeoutMs: ttsTimeoutMs });
         diagnostics.metric('tts.reference.upload', Date.now(), { bytes: saved.bytes });
         sendJson(res, 200, { ok: true, value: await describeTtsConfig() });
       } catch (error) {
         const code = error?.code || (error?.message === 'invalid-json' ? 'invalid-json' : 'reference-audio-missing');
         diagnostics.warn('tts.reference.upload', { code }, error);
-        sendJson(res, statusFor(code), { error: publicError(code) });
+        sendJson(res, statusFor(code), { error: code.startsWith('cloud-') ? { code, message: error.message } : publicError(code) });
+      } finally {
+        activeControllers.delete(controller);
+        req.removeListener?.('aborted', disconnect);
+        res.removeListener?.('close', close);
       }
     },
-    /* The yovoice engine lists its installed models and imported reference
-     * voices over the same /v1 surface, so the settings page can offer real
-     * choices instead of asking the user to hand-copy identifiers. */
+    // 保留已发布路由的兼容响应；音色由参考音频决定，不再查询引擎目录。
     ttsEngine: async (_req, res) => {
-      const config = readTtsConfigSync();
-      const base = engineApiBase(config);
-      const value = { protocol: config.protocol, modelId: config.modelId, voiceId: config.voiceId, supported: false, models: [], voices: [] };
-      if (config.protocol !== 'yovoice' || !base) {
-        sendJson(res, 200, { ok: true, value });
-        return;
-      }
-      const headers = authorizationHeader(config);
-      const getJson = async (path) => {
-        const response = await fetchImpl(`${base}${path}`, { method: 'GET', headers, signal: AbortSignal.timeout(STATUS_TIMEOUT_MS) });
-        if (!response.ok) throw new Error(`${path} returned ${response.status}`);
-        return await response.json();
-      };
-      try {
-        const [models, voices] = await Promise.all([getJson('/models'), getJson('/voices')]);
-        const installed = Array.isArray(models?.installed) ? models.installed : [];
-        const list = Array.isArray(voices) ? voices : Array.isArray(voices?.voices) ? voices.voices : [];
-        sendJson(res, 200, {
-          ok: true,
-          value: {
-            ...value,
-            supported: true,
-            models: installed.map((model) => ({ id: model?.id ?? '', managed: model?.managed === true })),
-            voices: list.map((voice) => ({ id: voice?.id ?? '', name: voice?.name ?? '', duration: voice?.duration ?? null })),
-          },
-        });
-      } catch (error) {
-        diagnostics.warn('tts.engine.catalog', {}, error);
-        sendJson(res, 502, { error: publicError('local-service-unavailable') });
-      }
+      sendJson(res, 200, { ok: true, value: { protocol: 'gpt-sovits', supported: false, models: [], voices: [] } });
     },
-    status: async (_req, res) => {
+    status: async (req, res) => {
       const startedAt = diagnostics.start();
+      const scope = createVoiceRequestScope();
+      const controller = scope.controller;
+      activeControllers.add(controller);
+      const disconnect = () => controller.abort('client-aborted');
+      const close = () => { if (!res.writableEnded) disconnect(); };
+      req.once?.('aborted', disconnect);
+      res.once?.('close', close);
       try {
-        sendJson(res, 200, await localTtsTransport.status());
+        const body = req.method === 'POST' ? await readJson(req, 20_000) : {};
+        sendJson(res, 200, await localTtsTransport.status(controller.signal, temporaryConfig(body.config)));
       } catch (error) {
         diagnostics.warn('status.request', {}, error);
-        sendJson(res, 200, { available: false, reason: '本地 Fairy 服务未启动。' });
+        const reason = error.code === 'timeout' ? '连接超时，请检查服务是否运行和网络状态。'
+          : [401, 403].includes(error.status) ? `鉴权失败（HTTP ${error.status}），请检查 API Key 和权限。`
+          : error.status ? `服务返回 HTTP ${error.status}，请检查探活地址。`
+          : error.code === 'tts-config-invalid' ? '临时配置无效，请检查地址格式。'
+          : '无法连接服务，请检查地址、服务是否启动及网络状态。';
+        sendJson(res, 200, { available: false, reason });
       } finally {
+        activeControllers.delete(controller);
+        req.removeListener?.('aborted', disconnect);
+        res.removeListener?.('close', close);
+        scope.cancel('request-complete');
         diagnostics.metric('status.request', startedAt, {}, { thresholdMs: 100 });
       }
     },
@@ -624,7 +673,7 @@ export function createFairyVoiceHandlers({ fetchImpl = fetch, readConfig = readV
       const scope = createVoiceRequestScope();
       const controller = scope.controller;
       activeControllers.add(controller);
-      const totalTimer = scope.timeout(() => scope.cancel('timeout'), TTS_TIMEOUT_MS);
+      const totalTimer = scope.timeout(() => scope.cancel('timeout'), ttsTimeoutMs);
       const disconnect = () => controller.abort('client-aborted');
       const close = () => { if (!res.writableEnded) disconnect(); };
       req.once('aborted', disconnect);
@@ -637,7 +686,8 @@ export function createFairyVoiceHandlers({ fetchImpl = fetch, readConfig = readV
         if (Array.from(text).length > MAX_TTS_TEXT_LENGTH) throw Object.assign(new Error('large'), { code: 'text-too-large' });
         activeTtsController?.abort('superseded');
         activeTtsController = controller;
-        const upstream = await localTtsTransport.stream(text, controller.signal);
+        const requestConfig = temporaryConfig(body.config);
+        const upstream = await localTtsTransport.stream(text, controller.signal, requestConfig);
         const response = upstream.response || upstream;
         releaseUpstream = upstream.release || null;
         if (!response.ok) {
@@ -646,14 +696,18 @@ export function createFairyVoiceHandlers({ fetchImpl = fetch, readConfig = readV
            * a missing model or a broken backend. */
           let upstreamDetail = '';
           try {
-            upstreamDetail = (await response.text()).slice(0, 200).trim();
+            const detail = await response.text();
+            const key = requestConfig?.apiKey || readTtsConfigSync().apiKey;
+            upstreamDetail = (key ? detail.split(key).join('[已隐藏密钥]') : detail).slice(0, 200).trim();
           } catch {
             /* an empty error body is fine */
           }
-          throw Object.assign(new Error('local synthesis failed'), { code: 'local-service-failed', upstreamDetail });
+          throw Object.assign(new Error('语音服务合成失败'), { code: 'local-service-failed', upstreamDetail });
         }
         res.statusCode = 200;
         res.setHeader('Content-Type', response.headers.get('content-type') || 'audio/raw');
+        res.setHeader('X-Fairy-Audio-Format', upstream.audioFormat || 'pcm');
+        res.setHeader('X-Fairy-Sample-Rate', String(upstream.sampleRate || 32000));
         res.setHeader('Cache-Control', 'no-store');
         await pcmStreamHandler.pipe(response, res, controller.signal);
         if (!res.destroyed && !res.writableEnded) res.end();
@@ -665,7 +719,7 @@ export function createFairyVoiceHandlers({ fetchImpl = fetch, readConfig = readV
         if (res.headersSent) {
           if (!res.destroyed) res.destroy(error);
         } else if (!res.writableEnded) {
-          const payload = publicError(code);
+          const payload = code === 'cloud-voice-missing' ? { code, message: error.message } : publicError(code);
           if (error?.upstreamDetail) payload.message = `${payload.message}（${error.upstreamDetail}）`;
           sendJson(res, statusFor(code), { error: payload });
         }
@@ -683,22 +737,44 @@ export function createFairyVoiceHandlers({ fetchImpl = fetch, readConfig = readV
   };
 }
 
-export function apply(ctx) {
+export function apply(ctx, config) {
   return diagnostics.guard('apply', () => {
-  const handlers = createFairyVoiceHandlers();
-  ctx.inject(['webServer'], (ws) => ws.effect(() => {
-    const unregisterStatus = ws.webServer.register({ kind: 'exact', path: '/fairy-voice/status', handler: handlers.status });
-    const unregisterPrepare = ws.webServer.register({ kind: 'exact', path: '/fairy-voice/prepare', handler: handlers.prepare });
-    const unregisterTtsConfig = ws.webServer.register({ kind: 'exact', path: '/fairy-voice/config', handler: handlers.ttsConfig });
-    const unregisterTtsConfigUpdate = ws.webServer.register({ kind: 'exact', path: '/fairy-voice/config/update', handler: handlers.ttsConfigUpdate });
-    const unregisterTtsReference = ws.webServer.register({ kind: 'exact', path: '/fairy-voice/reference', handler: handlers.ttsReference });
-    const unregisterTtsEngine = ws.webServer.register({ kind: 'exact', path: '/fairy-voice/engine', handler: handlers.ttsEngine });
-    const unregisterTts = ws.webServer.register({ kind: 'exact', path: '/fairy-voice/tts', handler: handlers.tts });
-    const unregisterBrainStatus = ws.webServer.register({ kind: 'exact', path: '/fairy-voice/brain/status', handler: handlers.voiceBrainStatus });
-    const unregisterBrainConfig = ws.webServer.register({ kind: 'exact', path: '/fairy-voice/brain/config', handler: handlers.voiceBrainConfig });
-    const unregisterBrainBrief = ws.webServer.register({ kind: 'exact', path: '/fairy-voice/brain/brief', handler: handlers.voiceBrief });
+  const handlers = createFairyVoiceHandlers({ config });
+  ctx.inject(['webServer', 'connection'], (ws) => ws.effect(() => {
+    // 宿主 webServer 不自带鉴权：语音路由既能改配置、又能拉起本地进程，
+    // 必须和 dock 一样先过官方 connection 校验，否则任意网页可跨站触发。
+    const register = (path, handler) => ws.webServer.register({
+      kind: 'exact',
+      path,
+      handler: async (req, res) => {
+        const rejection = typeof ws.connection?.requestRejection === 'function' ? ws.connection.requestRejection(req) : 503;
+        if (rejection !== undefined) {
+          if (!res.headersSent && !res.writableEnded) {
+            res.statusCode = rejection;
+            res.setHeader?.('Content-Type', 'application/json; charset=utf-8');
+            res.setHeader?.('Cache-Control', 'no-store');
+            res.end(JSON.stringify({ error: { message: '语音服务需要宿主登录状态' } }));
+          }
+          return;
+        }
+        return handler(req, res);
+      },
+    });
+    const unregisterDeployment = register('/fairy-voice/deployment', handlers.deployment);
+    void handlers.resumeDeployment().catch((error) => diagnostics.warn('tts.deployment.resume', {}, error));
+    const unregisterStatus = register('/fairy-voice/status', handlers.status);
+    const unregisterPrepare = register('/fairy-voice/prepare', handlers.prepare);
+    const unregisterTtsConfig = register('/fairy-voice/config', handlers.ttsConfig);
+    const unregisterTtsConfigUpdate = register('/fairy-voice/config/update', handlers.ttsConfigUpdate);
+    const unregisterTtsReference = register('/fairy-voice/reference', handlers.ttsReference);
+    const unregisterTtsEngine = register('/fairy-voice/engine', handlers.ttsEngine);
+    const unregisterTts = register('/fairy-voice/tts', handlers.tts);
+    const unregisterBrainStatus = register('/fairy-voice/brain/status', handlers.voiceBrainStatus);
+    const unregisterBrainConfig = register('/fairy-voice/brain/config', handlers.voiceBrainConfig);
+    const unregisterBrainBrief = register('/fairy-voice/brain/brief', handlers.voiceBrief);
     return () => {
       handlers.dispose();
+      unregisterDeployment?.();
       unregisterStatus?.();
       unregisterPrepare?.();
       unregisterTtsConfig?.();

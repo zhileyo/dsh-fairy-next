@@ -5,7 +5,11 @@ import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import vm from 'node:vm';
-import { createFairyVoiceHandlers, markdownToSpeechText, normalizeSpeechText, splitSpeechSentences, writePrivateJson } from '../lib/index.js';
+import { apply, createFairyVoiceHandlers as createHandlers, markdownToSpeechText, normalizeSpeechText, splitSpeechSentences, writePrivateJson } from '../lib/index.js';
+import { previewTtsConfig } from '../lib/server/tts-config.js';
+
+// 这些网络/取消测试使用合成流夹具；真实参考文件校验另有独立集成测试。
+const createFairyVoiceHandlers = (options) => createHandlers({ validateReference: () => {}, ...options });
 
 function requestWithJson(value) {
   const request = new EventEmitter();
@@ -300,4 +304,64 @@ test('server handlers use explicit speech and transport boundaries', async () =>
   assert.equal(sandbox.readReferencePrompt({ promptText: '  inline prompt ' }), 'inline prompt');
   sandbox.readFileSyncSync = () => '  file prompt\n';
   assert.equal(sandbox.readReferencePrompt({}), 'file prompt');
+});
+
+test('语音路由注册时统一接入宿主 connection 鉴权', async () => {
+  const routes = new Map();
+  const cleanups = [];
+  const ws = {
+    connection: { requestRejection: (request) => request.rejection },
+    webServer: { register(route) { routes.set(route.path, route.handler); return () => routes.delete(route.path); } },
+    effect(factory) { cleanups.push(factory()); },
+  };
+  const ctx = { inject(_keys, callback) { callback(ws); } };
+  const home = await mkdtemp(join(tmpdir(), 'fairy-speech-auth-'));
+  const previous = process.env.DSH_HOME;
+  process.env.DSH_HOME = home;
+  try {
+    apply(ctx);
+    assert.equal(routes.size, 11);
+    for (const [path, handler] of routes) {
+      const denied = responseDouble();
+      await handler({ method: 'GET', rejection: 401, headers: {} }, denied);
+      assert.equal(denied.statusCode, 401, path);
+      assert.equal(denied.writableEnded, true, path);
+    }
+    // 未授权请求即使带着 SSRF 形状的 body 也不能改写配置或触发出站。
+    const updateDenied = responseDouble();
+    await routes.get('/fairy-voice/config/update')({ method: 'POST', rejection: 401, headers: {} }, updateDenied);
+    assert.equal(updateDenied.statusCode, 401);
+    const ttsDenied = responseDouble();
+    const ssrfRequest = requestWithJson({ text: '合成', config: { ttsUrl: 'http://169.254.169.254/tts' } });
+    ssrfRequest.rejection = 401;
+    await routes.get('/fairy-voice/tts')(ssrfRequest, ttsDenied);
+    assert.equal(ttsDenied.statusCode, 401);
+    await assert.rejects(stat(join(home, 'fairy-voice', 'tts-config.json')), { code: 'ENOENT' });
+    const allowed = responseDouble();
+    const written = [];
+    allowed.end = (body) => { if (body) written.push(String(body)); allowed.writableEnded = true; };
+    await routes.get('/fairy-voice/deployment')({ method: 'GET', headers: {} }, allowed);
+    assert.match(written.join(''), /"ok":true/);
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = previous;
+    for (const cleanup of cleanups) await cleanup?.();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('临时 TTS 覆盖拒绝链路本地与元数据地址，回环与公网仍可测试', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'fairy-speech-preview-'));
+  const previous = process.env.DSH_HOME;
+  process.env.DSH_HOME = home;
+  try {
+    for (const url of ['http://169.254.169.254/latest/meta-data', 'http://[fe80::1]/docs', 'http://[::ffff:169.254.169.254]/tts']) {
+      assert.throws(() => previewTtsConfig({ ttsUrl: url }), /tts-config-invalid/, url);
+      assert.throws(() => previewTtsConfig({ docsUrl: url }), /tts-config-invalid/, url);
+    }
+    assert.equal(previewTtsConfig({ ttsUrl: 'http://127.0.0.1:9880/tts' }).ttsUrl, 'http://127.0.0.1:9880/tts');
+    assert.equal(previewTtsConfig({ ttsUrl: 'https://api.example.com/v1/audio/speech' }).ttsUrl, 'https://api.example.com/v1/audio/speech');
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = previous;
+    await rm(home, { recursive: true, force: true });
+  }
 });

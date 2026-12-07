@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { markdownToSpeechText } from '../lib/index.js';
-import { extractSpeechText } from '../lib/server/markdown-speech.js';
+import { extractSpeechText, speakInlineCode } from '../lib/server/markdown-speech.js';
 
 // 这套断言守的是「朗读提炼器」的边界：它是手写的、替代了原来的 mdast 三件套，
 // 一旦语义漂了，用户听到的就是把代码念出来、或者整段粘连成一句。
@@ -53,4 +53,14 @@ test('extractor output stays unnormalised so normalisation runs once', () => {
   // 提炼器只负责「哪些字 + 块间停顿」，发音级改写（符号、单位、数字）在
   // normalizeSpeechText 里；两条职责混在一起会让同一段文本被改写两次。
   assert.equal(extractSpeechText('第一项没有标点\n\n第二项也没有标点'), '第一项没有标点； 第二项也没有标点；');
+});
+
+test('短文件名、盘符路径和行内单位保留，命令、URL与长代码跳过', () => {
+  assert.equal(speakInlineCode('D:\\Fairy\\config.json'), 'D盘 Fairy config点json');
+  assert.equal(speakInlineCode('config.json'), 'config点json');
+  assert.match(markdownToSpeechText('速度为 `km/h`。'), /千米每小时/);
+  assert.match(markdownToSpeechText('配置是 ``config.json``。'), /config点json/);
+  for (const code of ['https://example.com/a.json', 'rm -rf /tmp', '/usr/bin/node --version', 'cp a.txt b.txt', 'a/b()', 'x'.repeat(101), 'inline()']) {
+    assert.equal(speakInlineCode(code), '');
+  }
 });
