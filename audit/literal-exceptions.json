@@ -1,0 +1,37 @@
+{
+  "dsh-fairy-startup": {
+    "78f9ac018e554365069108352dacabb7fbd15246edf19400677e3b54fe24e126": {"reason":"F009：删除旧session clear兼容分支"},
+    "6ddff989b3a9c74fde2c72fd8aac09e286246a83f4db414b28686ff82137953a": {"reason":"F009：删除清恢复会话日志"}
+  },
+  "dsh-fairy-balance": {
+    "4bdab976d29abd03a0238a3e6b400bfdbb9d232643117522b43d3b9e13ba0183": {"reason":"F013/F036：明确估算币种与缺失计价"},
+    "db95805d7b4d207fe423de617ef1e8cf9bfd2275ecab2c4764670677dd92db17": {"reason":"F013：改为模型分别计价，取消固定Flash归因"}
+  },
+  "dsh-fairy-visual": {
+    "c5ae91d7fd74513ee7191dd077381a921d7757a6be5e071edc47c347a34aa2fc": {"reason":"双引擎共用参考原文；三菜单正式实现按用户要求删除重复服务概述"},
+    "96487bb113364ae80e08378fe34318b0a9b02ff0fdcce230cf5b6ea047f3f87e": {"reason":"正式三菜单：原 dsh-fairy-hub 类保留，与 dsh-fairy-settings 组合使用"},
+    "c06e06e644b98f818855fe45e47197f8916231f9ebb856d39b98bc726d2d3eea": {"reason":"正式三菜单：通用配置直接展示开关，按用户要求删除 HDD 视觉重复标题"},
+    "8a4ef3e48e4e8a5a35b62a6738659ffc2e43f81964e27ecf3704fd020945a07f": {"reason":"正式三菜单：删除概述状态，启用状态由原生开关直接表达"},
+    "6744b4c6a9aa00381ffea2b3d229778b0724b073bd46e13f4e73868667eeb44f": {"reason":"正式三菜单：删除概述状态，启用状态由原生开关直接表达"},
+    "d22f515f8f93c042851d0037c0fe0423dfe592732b808b10fe12438b307f6492": {"reason":"正式三菜单：Fairy 人设从身份字段开始，按用户要求删除重复分组标题"},
+    "4305f5321a3ef58df7712c55839e47df4262fc80a0ba6fd4629612c636c620e6": {"reason":"正式三菜单：鉴权提示简化为环境变量来源，变量名保留在使用文档"},
+    "616517794bb08ef499bdaf2c1f73b2dd8f40ae1545927a6addde9863ef63426b": {"reason":"正式三菜单：删除请求头实现说明，Bearer 鉴权行为保持不变"},
+    "44d5a373cc7eaebb67d0265b32764f329dabf1bd840bc05c19ec2dadee334328": {"reason":"正式三菜单：删除空密钥的重复说明，仍按宿主协议不发送鉴权头"},
+    "22470f8eaeb92dbd4354ef62a58b804d8e6bbef226cbf66f83026be9aa8bda7c": {"reason":"正式三菜单：环境变量优先级保留在文档，不在产品配置流程重复展示"},
+    "2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df": {"reason":"F021/F022：设置状态改用ready/error"},
+    "9359f3bb2efa7aabd0264fb67fb1d99f91871778e9b887179d6b2debaa251ec6": {"reason":"F021：改用字段补丁与错误响应"},
+    "a809ad168466f081ffce3d365ab9ee8ccee203d6ed718eb72aad906b2684c6b2": {"reason":"F021/F022：统一诊断与可见错误反馈"},
+    "c4ebc7684be8c9fd10cbabab302aef0d8c21904d4ab91478ff0c14ddb2c71f08": {"reason":"F021/F022：替换设置错误日志格式"},
+    "44dca92b40551eea7146eedaf0ed494311d8abd78b48d4997e01755219e3247a": {"reason":"F021/F022：替换设置错误日志格式"},
+    "697350d0ee70a4986e52a1e4f52b7a884e414f2e2dc17b8b36ec4fd090c42779": {"reason":"F021/F022：替换设置错误日志格式"},
+    "191fdd53bfa91ca354ca7c3327b1fdb1b9a8e45672d228b971a52f01c16f1dd5": {"reason":"F021/F022：替换设置错误日志格式"},
+    "faec9d56093aa5cf85875fd857f688f326546cf2e17b5ffea840d83b7fc4a86b": {"reason":"F025/F055：减动归零与0.7速度选择器修正","replacement":"96e612ee87db19cadc0c64bf9cc947dd62fe7833e55a75c2165304958cf018cf"},
+    "4497ccde30d4388b74c35b70292ccd79529aa29cdcb4a9e3d0d73726ee802b3f": {"reason":"F067 / 云端接入：旧 yovoice 提示由当前服务类型与按模型要求准备素材的说明替代"},
+    "446c9d154782531e6607c54cb13f39e958f756368fb7390f2266103b53cffa13": {"reason":"云端接入：探活错误不再限定为本地服务"},
+    "c9e803aa3b9b276f983bbf32ebb527ed5b1be1bf2e20ea9b38c5fdd6fe7caf7e": {"reason":"云端接入：文件选择限制为后端支持的 wav/mp3/flac/ogg/m4a"},
+    "34b382ea6743d309630bfa6459ad36d307a840b56838a1193b85d6c04b1d78dc": {"reason":"F029/F067：采样率不再固定写成32k、修正参考音频建议"}
+  },
+  "dsh-fairy-speech": {
+    "b8bb2aa89fdd43ef0797b1bedf2f8160cc6b58511e109c5edee86355987b72eb": {"reason":"F016：效果释放统一取消与timeout清理"}
+  }
+}
