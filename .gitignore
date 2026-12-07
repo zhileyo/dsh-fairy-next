@@ -1,4 +1,6 @@
 node_modules/
+# macOS 目录元数据，不属于仓库内容
+.DS_Store
 .dsh-dev-home/
 .pnpm-store/
 *.log
@@ -7,3 +9,7 @@ lib/*.tmp.js
 .agents/
 # 打包产物：pnpm pack 在根目录打出来的整仓 tarball 也不该入库
 *.tgz
+# 重构验收的生成产物：报告与浏览器证据由 refactor:check 重跑生成，不入库
+docs/refactor/literals.json
+docs/refactor/verification.json
+docs/refactor/browser/
