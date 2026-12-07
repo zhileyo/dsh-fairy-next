@@ -12,6 +12,9 @@ import { fileURLToPath } from 'node:url'
 
 const PERSONA_DIR = fileURLToPath(new URL('../assets/persona/', import.meta.url))
 const CORPUS_DIR = join(PERSONA_DIR, 'corpus')
+const boundaries = JSON.parse(readFileSync(join(CORPUS_DIR, 'ASSET-BOUNDARIES.json'), 'utf8'))
+const onlinePaths = boundaries.online_personality_assets.map((entry) => entry.path)
+export const isOnlineCorpus = (id) => typeof id === 'string' && onlinePaths.some((path) => id === path || id.startsWith(`${path}/`))
 
 export const DEFAULT_PERSONA = Object.freeze({
   enabled: true,
@@ -70,7 +73,7 @@ const corpusFiles = () => {
 
 /** Stable ids (`behavior/fairy_behavior_rules.json`) so the client never sends a path. */
 export const listCorpus = () =>
-  corpusFiles().map((full) => {
+  corpusFiles().filter((full) => isOnlineCorpus(relative(CORPUS_DIR, full).split('\\').join('/'))).map((full) => {
     const id = relative(CORPUS_DIR, full).split('\\').join('/')
     let bytes = 0
     try {
@@ -96,7 +99,7 @@ export const readCorpus = (id) => {
 const MAX_CORPUS_CHARS = 400_000
 
 /** Compose the prompt body: user text (or the bundled default) + identity + picked corpus. */
-export const composePersonaPrompt = ({ persona, identity } = {}) => {
+export const composePersonaPrompt = ({ persona, identity, maxCorpusChars = MAX_CORPUS_CHARS } = {}) => {
   const settings = { ...DEFAULT_PERSONA, ...(persona && typeof persona === 'object' ? persona : {}) }
   if (settings.enabled === false) return { text: '', chars: 0, source: 'disabled', corpus: [] }
   const own = typeof settings.text === 'string' ? settings.text.trim() : ''
@@ -108,7 +111,7 @@ export const composePersonaPrompt = ({ persona, identity } = {}) => {
     for (const id of settings.corpus) {
       const body = readCorpus(id)
       if (!body) continue
-      if (corpusChars + body.length > MAX_CORPUS_CHARS) break
+      if (corpusChars + body.length > maxCorpusChars) continue
       corpusChars += body.length
       usedCorpus.push(id)
       parts.push(`【参考语料 ${id}】\n${body}`)

@@ -5,7 +5,8 @@
  * presentation lives in the client half; nothing here touches the DOM, and
  * nothing here is served from a public asset prefix.
  */
-import { readFile, writeFile, mkdir, rename } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
+import { serialize, writeJson } from './store.js'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -15,6 +16,7 @@ import {
   identityClause,
   listCorpus,
   readCorpus,
+  isOnlineCorpus,
 } from './persona.js'
 
 export const name = 'fairy-visual'
@@ -30,12 +32,13 @@ const DEFAULT_SETTINGS = Object.freeze({
   enabled: false,
   theme: 'dark',
   mascotVisible: true,
+  mascotFloating: true,
   mascotScale: 1,
   mascotAnimationSpeed: 1,
   chibiThumb: false,
   powerMode: 'normal',
   composerDockHeight: 132,
-  accent: 'fairy-blue',
+  accent: 'mist-silver',
   diagnostics: false,
   coexistence: 'auto',
 })
@@ -54,7 +57,6 @@ const finiteNumber = (value) => {
 const nearestStop = (value) => SPEED_STOPS.reduce((best, item) => (Math.abs(item - value) < Math.abs(best - value) ? item : best), SPEED_STOPS[0])
 
 /** Browser-side probe reports, newest last. In memory only, capped. */
-const clientReports = []
 const MAX_REPORTS = 5
 
 const dshHome = () => process.env.DSH_HOME || join(homedir(), '.dsh')
@@ -73,22 +75,23 @@ const NAMESPACES = Object.freeze({
 })
 const DEFAULT_NAMESPACE = 'fairy-visual'
 const DEFAULT_IDENTITY = Object.freeze({ mode: 'ling', customName: '', secondAssistant: '', household: [] })
-const resolveNamespace = (raw) => (typeof raw === 'string' && raw in NAMESPACES ? raw : DEFAULT_NAMESPACE)
+const resolveNamespace = (raw) => {
+  if (raw == null) return DEFAULT_NAMESPACE
+  if (typeof raw === 'string' && Object.hasOwn(NAMESPACES, raw)) return raw
+  throw Object.assign(new Error('未知设置 namespace'), { status: 400 })
+}
 const scopeFile = (namespace) => join(settingsDir(), NAMESPACES[namespace].file)
 
 /** Rendered persona for the next prompt assembly; refreshed on every relevant write. */
-let personaCache = { text: '', chars: 0, source: 'bundled', corpus: [] }
-/** Kept for the diagnostics probe so a real assembly can be inspected. */
-let systemPromptService = null
 
-const readBody = (req) =>
+const readBody = (req, maxBytes = MAX_BODY_BYTES) =>
   new Promise((resolve, reject) => {
     const chunks = []
     let size = 0
     req.on('data', (chunk) => {
       size += chunk.length
-      if (size > MAX_BODY_BYTES) {
-        reject(new Error(`body exceeds ${MAX_BODY_BYTES} bytes`))
+      if (size > maxBytes) {
+        reject(new Error(`body exceeds ${maxBytes} bytes`))
         req.destroy()
         return
       }
@@ -96,13 +99,16 @@ const readBody = (req) =>
     })
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
     req.on('error', reject)
+    req.on('timeout', () => { reject(new Error('请求正文超时')); req.destroy() })
+    req.on('aborted', () => reject(new Error('请求已取消')))
   })
 
 const readJsonFile = async (path) => {
   try {
     return JSON.parse(await readFile(path, 'utf8'))
-  } catch {
-    return null
+  } catch (error) {
+    if (error.code === 'ENOENT') return null
+    throw Object.assign(new Error(`无法读取 ${path}：${error.message}`), { status: 500 })
   }
 }
 
@@ -114,7 +120,9 @@ const normalize = (raw) => {
   next.version = SCHEMA_VERSION
   next.enabled = next.enabled === true
   next.theme = next.theme === 'light' ? 'light' : 'dark'
+  next.accent = next.accent === 'soft-lilac' ? 'soft-lilac' : 'mist-silver'
   next.mascotVisible = next.mascotVisible !== false
+  next.mascotFloating = typeof next.mascotFloating === 'boolean' ? next.mascotFloating : true
   /* The reasoning slider ships a running-fish sprite thumb; the reference theme
    * replaces it with a plain knob, so the plain knob is the default here and the
    * sprite is an opt-in. */
@@ -131,14 +139,36 @@ const normalize = (raw) => {
 
 const readScope = async (namespace) => {
   const raw = await readJsonFile(scopeFile(namespace))
-  if (namespace === DEFAULT_NAMESPACE) return normalize(raw)
-  if (namespace === 'fairy-persona') return { ...DEFAULT_PERSONA, ...(raw && typeof raw === 'object' ? raw : {}) }
-  const base = namespace === 'fairy-identity' ? DEFAULT_IDENTITY : {}
-  return { ...base, ...(raw && typeof raw === 'object' ? raw : {}) }
+  const defaults = namespace === DEFAULT_NAMESPACE ? DEFAULT_SETTINGS : namespace === 'fairy-persona' ? DEFAULT_PERSONA : DEFAULT_IDENTITY
+  if (raw == null) return structuredClone(defaults)
+  validateScope(namespace, raw, true)
+  return namespace === DEFAULT_NAMESPACE ? normalize(raw) : { ...structuredClone(defaults), ...raw }
 }
 
-const writeScope = async (namespace, value) => {
-  const source = value && typeof value === 'object' ? value : {}
+export function validateScope(namespace, value, persisted = false) {
+  const fail = (field) => { throw Object.assign(new Error(`设置字段不合法：${namespace}.${field}`), { status: persisted ? 500 : 400 }) }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) fail('$')
+  const defaults = namespace === DEFAULT_NAMESPACE ? DEFAULT_SETTINGS : namespace === 'fairy-persona' ? DEFAULT_PERSONA : DEFAULT_IDENTITY
+  for (const [field, item] of Object.entries(value)) {
+    // 旧模式仅允许读取；新开关采用默认开启，保存时移除旧字段。
+    if (persisted && namespace === DEFAULT_NAMESPACE && field === 'mascotMode' && ['stage', 'floating'].includes(item)) continue
+    if (!Object.hasOwn(defaults, field)) fail(field)
+    if (field === 'version' && item !== SCHEMA_VERSION) fail(field)
+    if (typeof defaults[field] === 'boolean' && typeof item !== 'boolean') fail(field)
+    if (typeof defaults[field] === 'number' && (typeof item !== 'number' || !Number.isFinite(item))) fail(field)
+    if (typeof defaults[field] === 'string' && (typeof item !== 'string' || item.length > (field === 'text' ? 400_000 : 2_000))) fail(field)
+    if (Array.isArray(defaults[field]) && (!Array.isArray(item) || item.length > 500 || item.some((entry) => typeof entry !== 'string' || entry.length > 2_000))) fail(field)
+    const choices = { theme: ['dark', 'light'], powerMode: ['normal', 'low-power'], accent: ['mist-silver', 'soft-lilac'], coexistence: ['auto'], mode: ['ling', 'zhe', 'custom'] }
+    // 已保存的亮青只用于迁移读取，新请求不能重新选回已删除的方案。
+    const legacyAccent = persisted && field === 'accent' && item === 'fairy-blue'
+    if (choices[field] && !choices[field].includes(item) && !legacyAccent) fail(field)
+    if (field === 'corpus' && item.some((id) => !isOnlineCorpus(id))) fail(field)
+  }
+  if (persisted && namespace === DEFAULT_NAMESPACE && value.version !== SCHEMA_VERSION) fail('version')
+}
+const writeScope = async (namespace, value, refreshPersona) => serialize(scopeFile(namespace), async () => {
+  validateScope(namespace, value)
+  const source = value
   /* Merge over the persisted document first: a partial patch (a single field)
    * must not reset the whole scope to defaults, which is what normalizing a
    * version-less object used to do. An explicit `version` in the patch is still
@@ -149,30 +179,52 @@ const writeScope = async (namespace, value) => {
   const stored = namespace === DEFAULT_NAMESPACE
     ? normalize(merged)
     : { ...(namespace === 'fairy-identity' ? DEFAULT_IDENTITY : namespace === 'fairy-persona' ? DEFAULT_PERSONA : {}), ...merged }
-  await mkdir(settingsDir(), { recursive: true })
   const target = scopeFile(namespace)
-  const tmp = `${target}.tmp`
-  await writeFile(tmp, `${JSON.stringify(stored, null, 2)}\n`, 'utf8')
-  await rename(tmp, target)
+  await writeJson(target, stored)
   if (namespace !== DEFAULT_NAMESPACE) await refreshPersona()
   return stored
-}
+})
 
 /** Rebuild the cached prompt body from the persisted persona + identity scopes. */
-const refreshPersona = async () => {
+const readSettings = () => readScope(DEFAULT_NAMESPACE)
+
+export const Config = {
+  '~standard': {
+    version: 1, vendor: 'dsh-fairy-visual',
+    validate(input) {
+      const value = { bodyTimeoutMs: 10_000, maxBodyBytes: MAX_BODY_BYTES, maxCorpusChars: 400_000, personaSectionOrder: PERSONA_SECTION_ORDER, ...(input ?? {}) }
+      if (input != null && (typeof input !== 'object' || Array.isArray(input))) return { issues: [{ message: '配置必须是对象' }] }
+      const issues = []
+      for (const [field, min, max] of [['bodyTimeoutMs', 100, 120_000], ['maxBodyBytes', 1024, 16 * 1024 * 1024], ['maxCorpusChars', 0, 2_000_000], ['personaSectionOrder', -10_000, 10_000]]) {
+        if (!Number.isInteger(value[field]) || value[field] < min || value[field] > max) issues.push({ message: `${field} 超出范围`, path: [field] })
+      }
+      return issues.length ? { issues } : { value }
+    },
+  },
+}
+export function apply(ctx, input) {
+  const checked = Config['~standard'].validate(input)
+  if (checked.issues) throw new TypeError(checked.issues[0].message)
+  const clientReports = []
+  let personaCache = { text: '', chars: 0, source: 'loading', corpus: [] }
+  let systemPromptService = null
+  let alive = true
+  ctx.effect(() => () => { alive = false; systemPromptService = null; clientReports.length = 0 }, 'fairy-visual: instance')
+  const refreshPersona = async () => {
   try {
     const [persona, identity] = await Promise.all([readScope('fairy-persona'), readScope('fairy-identity')])
-    personaCache = composePersonaPrompt({ persona, identity })
+    if (alive) personaCache = composePersonaPrompt({ persona, identity, maxCorpusChars: checked.value.maxCorpusChars })
   } catch (error) {
-    personaCache = { text: '', chars: 0, source: 'error', corpus: [], error: String(error?.message ?? error) }
+    if (alive) personaCache = { text: '', chars: 0, source: 'error', corpus: [], error: String(error?.message ?? error) }
+    ctx.logger?.error?.('[fairy-visual] 人设读取失败', error)
   }
   return personaCache
 }
-
-const readSettings = () => readScope(DEFAULT_NAMESPACE)
-
-export function apply(ctx) {
-  void refreshPersona()
+  const ready = refreshPersona()
+  const readRequestBody = (req) => {
+    req.setTimeout?.(checked.value.bodyTimeoutMs)
+    return readBody(req, checked.value.maxBodyBytes)
+  }
 
   /* Persona rows own the deployment prompt, so this row names its own section
    * instead of colliding with `deployment:persona-prefix`. The text is a provider
@@ -188,8 +240,9 @@ export function apply(ctx) {
       () =>
         systemPrompt.section({
           name: 'fairy:persona',
-          order: PERSONA_SECTION_ORDER,
-          text: () => personaCache.text,
+          order: checked.value.personaSectionOrder,
+          // 宿主同步解析 section.text；异步回调会让渲染器丢掉整个段落。
+          text: () => alive ? personaCache.text : '',
           interpolate: false,
         }),
       'fairy-visual: persona section',
@@ -210,11 +263,15 @@ export function apply(ctx) {
           handler: async (req, res) => {
             const url = new URL(req.url ?? '/', 'http://localhost')
             const json = (status, payload) => {
+              if (res.destroyed || res.writableEnded) return
               const body = JSON.stringify(payload, null, 2)
               res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
               res.end(req.method === 'HEAD' ? undefined : body)
             }
 
+            try {
+            await ready
+            if (!alive) { json(503, { ok: false, error: '插件已卸载' }); return }
             if (url.pathname === `${ROUTE_PREFIX}/settings`) {
               const namespace = resolveNamespace(url.searchParams.get('ns'))
               if (req.method === 'GET' || req.method === 'HEAD') {
@@ -224,12 +281,12 @@ export function apply(ctx) {
               if (req.method === 'PUT' || req.method === 'POST') {
                 let incoming
                 try {
-                  incoming = JSON.parse(await readBody(req))
+                  incoming = JSON.parse(await readRequestBody(req))
                 } catch (error) {
                   json(400, { ok: false, error: String(error?.message ?? error) })
                   return
                 }
-                const saved = await writeScope(namespace, incoming?.value ?? incoming?.settings ?? incoming)
+                const saved = await writeScope(namespace, incoming?.value ?? incoming?.settings ?? incoming, refreshPersona)
                 json(200, { ok: true, namespace, value: saved })
                 return
               }
@@ -265,7 +322,7 @@ export function apply(ctx) {
 
             if (url.pathname === `${ROUTE_PREFIX}/persona`) {
               const [persona, identity] = await Promise.all([readScope('fairy-persona'), readScope('fairy-identity')])
-              const composed = composePersonaPrompt({ persona, identity })
+              const composed = composePersonaPrompt({ persona, identity, maxCorpusChars: checked.value.maxCorpusChars })
               json(200, {
                 ok: true,
                 value: {
@@ -326,7 +383,7 @@ export function apply(ctx) {
             if (url.pathname === `${ROUTE_PREFIX}/report` && req.method === 'POST') {
               let body
               try {
-                body = JSON.parse(await readBody(req))
+                body = JSON.parse(await readRequestBody(req))
               } catch (error) {
                 json(400, { ok: false, error: String(error?.message ?? error) })
                 return
@@ -342,6 +399,10 @@ export function apply(ctx) {
             }
 
             res.writeHead(404).end()
+            } catch (error) {
+              ctx.logger?.error?.('[fairy-visual] 请求失败', error)
+              json(error.status ?? 500, { ok: false, error: error.message })
+            }
           },
         }),
       'fairy-visual: host routes',
