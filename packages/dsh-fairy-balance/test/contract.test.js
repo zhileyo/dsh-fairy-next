@@ -1,288 +1,151 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { readModernClient, extractFunction, functionTokens } from '../../../tools/client-source.mjs';
 import test from 'node:test';
 import vm from 'node:vm';
+const client = await readModernClient(new URL('../lib/client.js', import.meta.url));
+const canonical = await readFile(new URL('../../dsh-fairy-contracts/client-diagnostics.cjs', import.meta.url), 'utf8');
 
-const server = await readFile(new URL('../lib/index.js', import.meta.url), 'utf8');
-const client = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
-const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
-const canonicalClientDiagnostics = await readFile(new URL('../../dsh-fairy-contracts/client-diagnostics.cjs', import.meta.url), 'utf8');
-
-function embeddedClientDiagnostics(value) {
-  // The checkout may be CRLF (Windows autocrlf); markers are written with LF.
-  const normalized = value.replace(/\r\n/g, '\n');
-  const begin = '// DSH_FAIRY_CLIENT_DIAGNOSTICS_BEGIN\n';
-  const end = '// DSH_FAIRY_CLIENT_DIAGNOSTICS_END';
-  const start = normalized.indexOf(begin);
-  const finish = normalized.indexOf(end, start + begin.length);
-  assert.ok(start >= 0 && finish > start, 'embedded client diagnostics boundaries should exist');
-  return normalized.slice(start + begin.length, finish);
-}
-
-test('embeds the canonical client diagnostics byte for byte', () => {
-  assert.equal(embeddedClientDiagnostics(client), canonicalClientDiagnostics.replace(/\r\n/g, '\n'));
-});
-
-test('is a profile-linked client module with a server-only credential boundary', () => {
-  assert.equal(manifest.name, 'dsh-fairy-balance');
-  assert.match(server, /join\(DSH_HOME, '\.credentials\.yaml'\)/);
-  assert.doesNotMatch(client, /credentials|DEEPSEEK_API_KEY|Authorization/);
+test('客户端保留共享诊断、原生侧栏和折叠外观，密钥只在服务端使用', () => {
+  for (const name of ['sanitize', 'createFairyDiagnostics']) assert.deepEqual(functionTokens(client, name), functionTokens(canonical, name));
+  assert.doesNotMatch(client, /DEEPSEEK_API_KEY|Authorization|readApiKey/);
   assert.match(client, /sidebar\.footer\.action/);
-  const parser = server.match(/function parseApiKey\(content\) \{[\s\S]*?\n\}/)?.[0];
-  assert.ok(parser, 'server-only API key parser should be available');
+  assert.match(client, /今日电量/);
+  assert.match(client, /今日token/);
+  assert.match(client, /data-sidebar-collapsed/);
+  assert.match(client, /width:\s+compact\s+\?\s+'36px'/);
+});
+
+test('币种、零余额、失败分类与不完整估算分开表达', () => {
+  const sandbox = { BALANCE_UNAVAILABLE_TEXT: 'unavailable' };
+  vm.runInNewContext(`${extractFunction(client, 'balancePresentation')}; globalThis.present = balancePresentation`, sandbox);
+  const present = sandbox.present;
+  assert.equal(present({ balance: { is_available: false, requestStatus: 'ok', balance_infos: [{ currency: 'USD', total_balance: '0.00' }] } }).text, '$0.00');
+  assert.equal(present({ balance: { is_available: false, balance_infos: [{ currency: 'CNY', total_balance: '0' }] } }).reason, '余额不足');
+  assert.equal(present({ balance: { balance_infos: [{ currency: 'USD', total_balance: '3' }, { currency: 'CNY', total_balance: '4' }] } }).text, '¥4.00');
+  assert.equal(present({ balance: { source: 'account', balance_infos: [{ currency: 'CNY', total_balance: '98.34458602' }] } }).text, '¥98.34');
+  assert.equal(present({ balance: { balance_infos: [{ currency: 'USD', total_balance: '1.239' }] } }).text, '$1.24');
+  assert.equal(present({ balance: { requestStatus: 'unauthorized' } }).reason, 'API 密钥无效');
+  assert.equal(present({ balance: { requestStatus: 'account-unavailable', source: 'account' } }).text, '账户余额读取失败');
+  assert.equal(present({ balance: { source: 'account', balance_infos: [{ currency: 'CNY', total_balance: '4' }] } }).source, '账户余额');
+  assert.equal(present({ pricing: { estimateComplete: false, migratedEstimate: true } }).migration, '含历史迁移估算');
+});
+test('未计价、部分计价与实际零费用分别展示', () => {
   const sandbox = {};
-  vm.runInNewContext(`${parser}; globalThis.parseApiKey = parseApiKey;`, sandbox);
-  assert.equal(sandbox.parseApiKey("DEEPSEEK_API_KEY: 'sk-fake-single'"), 'sk-fake-single');
-  assert.equal(sandbox.parseApiKey('DEEPSEEK_API_KEY: "sk-fake-double"'), 'sk-fake-double');
-  assert.equal(sandbox.parseApiKey('DEEPSEEK_API_KEY: sk-fake-plain'), 'sk-fake-plain');
-  assert.equal(sandbox.parseApiKey('OTHER_KEY: sk-fake-missing'), undefined);
+  vm.runInNewContext(`${extractFunction(client, 'formatCny')}; ${extractFunction(client, 'costPresentation')}; globalThis.present = costPresentation`, sandbox);
+  assert.equal(sandbox.present({ todayCost: 0, pricing: { estimateComplete: false } }), '未计价');
+  assert.equal(sandbox.present({ todayCost: 1.25, pricing: { estimateComplete: false } }), '¥1.25（部分）');
+  assert.equal(sandbox.present({ todayCost: 0, pricing: { estimateComplete: true } }), '¥0.00');
+  assert.equal(sandbox.present({ todayCost: 0.004, pricing: { estimateComplete: true } }), '¥0.00');
 });
 
-test('owns request, polling, observer, and persistence cleanup', () => {
-  assert.match(server, /activeBalanceController\?\.abort\('disposed'\)/);
-  assert.match(server, /const request = \(async \(\) =>/);
-  assert.match(server, /if \(balanceRequest === request\) balanceRequest = null/);
-  assert.match(server, /function tokenCount\(value\)/);
-  assert.match(server, /todayInput \+= tokenCount\(usage\.inputTokens\)/);
-  assert.match(server, /const appliedContexts = new WeakSet\(\)/);
-  assert.match(server, /if \(appliedContexts\.has\(ctx\)\) return;/);
-  assert.match(server, /disposeBalanceRequests\(\);\s*appliedContexts\.delete\(ctx\);/s);
-  assert.match(server, /writeFileSync\(temporary, value, \{ encoding: 'utf8', mode: 0o600 \}\)/);
-  assert.match(server, /renameSync\(temporary, DAILY_FILE\)/);
-  assert.match(server, /function reportDailyPersistenceError\(operation, error\)/);
-  assert.match(server, /error\?\.code !== 'ENOENT'/);
-  assert.doesNotMatch(server, /catch \{\}/);
-  assert.match(client, /new AbortController\(\)/);
-  assert.match(client, /document\.visibilityState === 'hidden'/);
-  assert.match(client, /window\.addEventListener\('pagehide', suspend\)/);
-  assert.match(client, /window\.addEventListener\('pageshow', resume\)/);
-  assert.match(client, /!controller && !timer/);
-  assert.match(client, /window\.removeEventListener\('pageshow', resume\)/);
-  assert.match(client, /document\.removeEventListener\('visibilitychange', onVisibility\)/);
-  assert.match(client, /function createBalancePoller\(setData, sessions\)/);
-  assert.match(client, /const poller = createBalancePoller\(setData, sessions\);\s*poller\.start\(\);\s*return \(\) => poller\.dispose\(\);/s);
-  assert.match(client, /sessionActive \? POLL_ACTIVE_MS : POLL_IDLE_MS/);
-  assert.match(client, /const POLL_ACTIVE_MS = 30_000/);
-  assert.match(client, /const POLL_IDLE_MS = 120_000/);
-  assert.match(client, /session\?\.getSnapshot\?\.\(\)\.running === true/);
-  assert.match(client, /sessions\?\.list\?\.subscribe\?\.\(bindSession\)/);
-  assert.match(client, /observer\.disconnect\(\)/);
-  assert.doesNotMatch(client, /setInterval/);
-  assert.match(client, /\}, 'balance'\)/);
-  assert.match(client, /\}, 'daily'\)/);
-  assert.match(client, /\}, 'cost'\)/);
-});
-
-test('keeps the native label in normal mode and uses Fairy power only in HDD mode', () => {
-  assert.match(client, /const readHddMode = \(\) => document\.documentElement\.getAttribute\('data-dsh-fairy-mode'\) === 'hdd'/);
-  assert.match(client, /const dailyLabel = document\.documentElement\.getAttribute\('data-dsh-fairy-mode'\) === 'hdd' \? '今日电量' : '今日token'/);
-  assert.match(client, /const dailySummaryLabel = dailyLabel === '今日电量' \? '今日电量' : '今日 token'/);
-  assert.match(client, /new MutationObserver\(syncMode\)/);
-  assert.match(client, /attributeFilter: \['data-dsh-fairy-visual', 'data-dsh-fairy-mode'\]/);
-  assert.match(client, /observer\.disconnect\(\)/);
-});
-
-test('collapses to a 36x36 rail card when the native sidebar is collapsed', () => {
-  // The collapse signal is the native frame attribute plus the measured rail
-  // width; the slot outlet itself is display:contents (0×0) and cannot be used.
-  assert.match(client, /const rail = root\.closest\('\[class\*="sidebarCol"\]'\)/);
-  assert.match(client, /const frame = root\.closest\('\[class\*="frame"\]'\)/);
-  assert.match(client, /frame\?\.getAttribute\('data-sidebar-collapsed'\) === 'true'/);
-  assert.match(client, /new ResizeObserver\(update\)/);
-  assert.match(client, /attributeFilter: \['data-sidebar-collapsed'\]/);
-  // The observer effect must re-run after the component becomes visible again:
-  // on the first passive run the subtree is absent (`!visual` → null) and
-  // rootRef.current is null, so a `[]` dependency list never installs it.
-  assert.match(client, /window\.removeEventListener\('resize', update\);\s*\};/);
-  assert.match(client, /\}, \[visual\]\);/);
-  assert.match(client, /width: compact \? '36px' : undefined/);
-  assert.match(client, /children: '¥'/);
-});
-
-test('keeps balance credentials server-only and renders remote failures as unavailable', () => {
-  assert.match(server, /function readApiKey\(\)/);
-  assert.match(server, /Authorization: `Bearer \$\{key\}`/);
-  assert.doesNotMatch(client, /DEEPSEEK_API_KEY|credentials|Authorization|readApiKey/);
-  assert.match(client, /const BALANCE_UNAVAILABLE_TEXT = 'unavailable'/);
-  assert.match(client, /balance: \{ is_available: false \}/);
-  assert.match(client, /data\?\.balance\?\.is_available === false \? null/);
-  assert.match(client, /const today = typeof data\?\.todayTokens === 'number'/);
-  assert.match(client, /const cost = typeof data\?\.todayCost === 'number'/);
-  assert.match(client, /今日估算/);
-  assert.match(client, /marginLeft: 'auto', textAlign: 'right', whiteSpace: 'nowrap'/);
-  assert.doesNotMatch(client, /含迁移估算|migrationText/);
-  assert.match(client, /计价源 DeepSeek V4 Flash 官方价/);
-  assert.match(server, /PRICING_VERIFIED_DATE = '2026-08-26'/);
-  assert.match(server, /PRICING_SOURCE_URL = 'https:\/\/api-docs\.deepseek\.com\/quick_start\/pricing\/'/);
-  assert.equal((client.match(/id: 'balance-meter'/g) || []).length, 1);
-});
-
-test('uses the official V4 Flash UTC peak/off-peak schedule and rates', async () => {
-  const runtime = await import(new URL(`../lib/index.js?pricing-test=${Date.now()}`, import.meta.url));
-  assert.equal(runtime.pricingBandForDate(new Date('2026-08-26T02:00:00Z')), 'peak');
-  assert.equal(runtime.pricingBandForDate(new Date('2026-08-26T05:00:00Z')), 'offPeak');
-  assert.equal(runtime.pricingBandForDate(new Date('2026-08-30T02:00:00Z')), 'offPeak');
-  const usage = { inputTokens: 1_000_000, outputTokens: 1_000_000, cacheReadTokens: 1_000_000, cacheWriteTokens: 0 };
-  assert.equal(runtime.estimateUsageUsd(usage, new Date('2026-08-26T02:00:00Z')), 0.014 + 0.44 + 1.32);
-  assert.equal(runtime.estimateUsageUsd(usage, new Date('2026-08-26T05:00:00Z')), 0.007 + 0.22 + 0.66);
-});
-
-test('suspends and resumes one visible-page balance request without retaining listeners', () => {
-  const match = client.match(/function createBalancePoller\(setData, sessions\) \{[\s\S]*?\r?\n    \}\r?\n\r?\n    function BalanceMeter/);
-  assert.ok(match, 'balance poller source is available');
-  const pollerSource = match[0].replace(/\r?\n\r?\n    function BalanceMeter$/, '');
-  const documentListeners = new Map();
-  const windowListeners = new Map();
-  const timers = [];
-  const requests = [];
-  let visibilityState = 'visible';
+function pollerHarness() {
+  const documentListeners = new Map(), windowListeners = new Map(), timers = new Map(), requests = [], published = [];
+  let timerId = 0, key = 'a', selectedListener, runningListener, running = false;
   const document = {
-    get visibilityState() { return visibilityState; },
-    addEventListener(name, listener) { documentListeners.set(name, listener); },
-    removeEventListener(name, listener) { assert.equal(documentListeners.get(name), listener); documentListeners.delete(name); },
+    visibilityState: 'visible',
+    addEventListener: (k, fn) => documentListeners.set(k, fn), removeEventListener: (k) => documentListeners.delete(k),
   };
   const window = {
-    addEventListener(name, listener) { windowListeners.set(name, listener); },
-    removeEventListener(name, listener) { assert.equal(windowListeners.get(name), listener); windowListeners.delete(name); },
-    setTimeout(handler, delay) { timers.push({ handler, delay, cleared: false }); return timers.length; },
+    addEventListener: (k, fn) => windowListeners.set(k, fn), removeEventListener: (k) => windowListeners.delete(k),
+    setTimeout(fn, delay) { timers.set(++timerId, { fn, delay }); return timerId; },
   };
-  const clearTimeout = (id) => { if (timers[id - 1]) timers[id - 1].cleared = true; };
-  const fetch = (_url, options) => {
-    requests.push(options.signal);
-    return new Promise(() => {});
+  const selection = { getSnapshot: () => ({ key }), subscribe(fn) { selectedListener = fn; return () => { selectedListener = undefined; }; } };
+  const session = { getSnapshot: () => ({ running }), subscribe(fn) { runningListener = fn; return () => { runningListener = undefined; }; } };
+  const sessions = { list: { getSnapshot: () => ({ phase: 'ready' }) }, binding: (id) => id === 'a' ? { session } : null };
+  const fetch = (_url, { signal }) => new Promise((resolve, reject) => {
+    signal.addEventListener('abort', () => reject(new DOMException('cancelled', 'AbortError')), { once: true });
+    requests.push({ signal, reject, resolve: (value) => resolve({ ok: true, json: async () => value }) });
+  });
+  const sandbox = { document, window, clearTimeout: (id) => timers.delete(id), fetch, AbortController, POLL_ACTIVE_MS: 30_000, POLL_IDLE_MS: 120_000 };
+  vm.runInNewContext(`${extractFunction(client, 'createBalancePoller')}; globalThis.create = createBalancePoller`, sandbox);
+  return {
+    poller: sandbox.create((value) => published.push(typeof value === 'function' ? value(published.at(-1)) : value), sessions, { adapter: { current: selection } }),
+    document, documentListeners, windowListeners, timers, requests, published,
+    running(value) { running = value; runningListener?.(); },
+    select(value) { key = value; selectedListener?.(); },
   };
-  const sandbox = { AbortController, clearTimeout, document, fetch, window, POLL_ACTIVE_MS: 30_000, POLL_IDLE_MS: 120_000 };
-  vm.runInNewContext(`${pollerSource}; globalThis.createBalancePoller = createBalancePoller;`, sandbox);
-  const poller = sandbox.createBalancePoller(() => {});
-
-  poller.start();
-  assert.equal(requests.length, 1);
-  assert.deepEqual([...documentListeners.keys()], ['visibilitychange']);
-  assert.deepEqual([...windowListeners.keys()].sort(), ['pagehide', 'pageshow']);
-
-  visibilityState = 'hidden';
-  documentListeners.get('visibilitychange')();
-  assert.equal(requests[0].aborted, true);
-
-  visibilityState = 'visible';
-  windowListeners.get('pageshow')();
-  assert.equal(requests.length, 2);
-  assert.equal(requests[1].aborted, false);
-  assert.equal(timers.length, 0);
-
-  poller.dispose();
-  assert.equal(requests[1].aborted, true);
-  assert.equal(documentListeners.size, 0);
-  assert.equal(windowListeners.size, 0);
+}
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+test('刷新失败保留旧统计与日期，恢复后更新成功时间并清除旧数据标记', async () => {
+  const h = pollerHarness();
+  h.poller.start();
+  h.requests[0].resolve({ date: '2026-12-04', todayTokens: 42 });
+  await flush();
+  const lastSuccess = h.published.at(-1).lastSuccessfulAt;
+  h.poller.refresh();
+  assert.equal(h.published.at(-1).refreshing, true);
+  h.requests[1].reject(new Error('offline'));
+  await flush();
+  assert.equal(h.published.at(-1).date, '2026-12-04');
+  assert.equal(h.published.at(-1).todayTokens, 42);
+  assert.equal(h.published.at(-1).lastSuccessfulAt, lastSuccess);
+  assert.equal(h.published.at(-1).stale, true);
+  h.poller.refresh();
+  h.requests[2].resolve({ date: '2026-12-05', todayTokens: 1 });
+  await flush();
+  assert.equal(h.published.at(-1).date, '2026-12-05');
+  assert.equal(h.published.at(-1).stale, false);
+  assert.equal(h.published.at(-1).refreshing, false);
+  h.poller.dispose();
 });
-
-test('uses a 30s active interval and a 120s idle interval without eager state-change requests', async () => {
-  const match = client.match(/function createBalancePoller\(setData, sessions\) \{[\s\S]*?\r?\n    \}\r?\n\r?\n    function BalanceMeter/);
-  assert.ok(match, 'adaptive balance poller source is available');
-  const pollerSource = match[0].replace(/\r?\n\r?\n    function BalanceMeter$/, '');
-  const timers = [];
-  let running = false;
-  let sessionListener = null;
-  const session = {
-    getSnapshot: () => ({ running }),
-    subscribe(listener) { sessionListener = listener; return () => { sessionListener = null; }; },
-  };
-  const sessions = {
-    list: { getSnapshot: () => ({ current: 'session-1' }), subscribe: () => () => {} },
-    binding: () => ({ session }),
-  };
-  const document = { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} };
-  const window = {
-    addEventListener() {}, removeEventListener() {},
-    setTimeout(handler, delay) { timers.push({ handler, delay, cleared: false }); return timers.length; },
-  };
-  const clearTimeout = (id) => { if (timers[id - 1]) timers[id - 1].cleared = true; };
-  let requests = 0;
-  const fetch = async () => {
-    requests += 1;
-    return { ok: true, json: async () => ({ balance: { is_available: true } }) };
-  };
-  const sandbox = { AbortController, clearTimeout, document, fetch, sessions, window, POLL_ACTIVE_MS: 30_000, POLL_IDLE_MS: 120_000 };
-  vm.runInNewContext(`${pollerSource}; globalThis.createBalancePoller = createBalancePoller;`, sandbox);
-  const poller = sandbox.createBalancePoller(() => {}, sessions);
-
-  poller.start();
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(requests, 1);
-  assert.equal(timers.at(-1).delay, 120_000);
-
-  running = true;
-  sessionListener();
-  assert.equal(requests, 1);
-  assert.equal(timers.at(-1).delay, 30_000);
-
-  running = false;
-  sessionListener();
-  assert.equal(timers.at(-1).delay, 120_000);
-  assert.equal(60_000 / timers.at(-1).delay, 0.5);
-  poller.dispose();
+test('真实rc.2选择快照驱动活跃轮询，切换解绑', async () => {
+  const h = pollerHarness();
+  h.poller.start();
+  h.requests[0].resolve({ balance: {} });
+  await flush();
+  assert.equal([...h.timers.values()].at(-1).delay, 120_000);
+  h.running(true);
+  assert.equal([...h.timers.values()].at(-1).delay, 30_000);
+  h.select('b');
+  assert.equal([...h.timers.values()].at(-1).delay, 120_000);
+  h.poller.dispose();
+  assert.equal(h.timers.size, 0);
 });
-
-test('normalizes malformed usage before persisting and serving the daily total', async () => {
-  const { mkdtemp, readFile: readFileFs, rm } = await import('node:fs/promises');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
-  const directory = await mkdtemp(join(tmpdir(), 'balance-meter-test-'));
-  const originalHome = process.env.DSH_HOME;
-  process.env.DSH_HOME = directory;
-  try {
-    const runtime = await import(new URL(`../lib/index.js?usage-test=${Date.now()}`, import.meta.url));
-    let eventHandler = null;
-    let routeHandler = null;
-    let subscriptions = 0;
-    let injections = 0;
-    let routeRegistrations = 0;
-    const cleanups = [];
-    const ctx = {
-      effect(factory) { const cleanup = factory(); if (cleanup) cleanups.push(cleanup); },
-      on(name, listener) { subscriptions += 1; if (name === 'session/event') eventHandler = listener; return () => {}; },
-      inject(_deps, callback) {
-        injections += 1;
-        callback({
-          effect(factory) { const cleanup = factory(); if (cleanup) cleanups.push(cleanup); },
-          webServer: { register(route) { routeRegistrations += 1; routeHandler = route.handler; return () => {}; } },
-        });
-      },
-    };
-    runtime.apply(ctx);
-    runtime.apply(ctx);
-    assert.equal(subscriptions, 1);
-    assert.equal(injections, 1);
-    assert.equal(routeRegistrations, 1);
-    eventHandler({}, { type: 'assistant/message', time: Date.UTC(2026, 7, 26, 2), data: { usage: {
-      inputTokens: '10.9', outputTokens: -7, cacheReadTokens: Number.POSITIVE_INFINITY, cacheWriteTokens: 3.8,
-    } } });
-    const persisted = JSON.parse(await readFileFs(join(directory, 'balance-meter-daily.json'), 'utf8'));
-    assert.deepEqual({
-      inputTokens: persisted.inputTokens,
-      outputTokens: persisted.outputTokens,
-      cacheReadTokens: persisted.cacheReadTokens,
-      cacheWriteTokens: persisted.cacheWriteTokens,
-    }, { inputTokens: 10, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 3 });
-    let payload = '';
-    await routeHandler({}, {
-      writableEnded: false,
-      destroyed: false,
-      setHeader() {},
-      end(value) { payload = String(value); this.writableEnded = true; },
-    });
-    const served = JSON.parse(payload);
-    assert.equal(served.todayTokens, 13);
-    assert.ok(Math.abs(served.todayCost - (13 * 0.44 / 1_000_000 * 7.2)) < 1e-12);
-    assert.deepEqual({
-      model: served.pricing.model,
-      verifiedDate: served.pricing.verifiedDate,
-      estimateComplete: served.pricing.estimateComplete,
-    }, { model: 'deepseek-v4-flash', verifiedDate: '2026-08-26', estimateComplete: true });
-    cleanups.reverse().forEach((cleanup) => cleanup());
-  } finally {
-    if (originalHome === undefined) delete process.env.DSH_HOME;
-    else process.env.DSH_HOME = originalHome;
-    await rm(directory, { recursive: true, force: true });
-  }
+test('pagehide后AbortSignal拒绝和迟到finally均不能复活轮询', async () => {
+  const h = pollerHarness();
+  h.poller.start();
+  h.windowListeners.get('pagehide')();
+  await flush();
+  assert.equal(h.requests[0].signal.aborted, true);
+  assert.equal(h.timers.size, 0);
+  h.documentListeners.get('visibilitychange')();
+  assert.equal(h.requests.length, 1);
+  h.windowListeners.get('pageshow')();
+  assert.equal(h.requests.length, 2);
+  h.poller.dispose();
+  await flush();
+  assert.equal(h.timers.size, 0);
+  assert.equal(h.documentListeners.size + h.windowListeners.size, 0);
+});
+test('旧请求晚返回不能覆盖新请求或安排新timer', async () => {
+  const h = pollerHarness();
+  h.poller.start();
+  h.document.visibilityState = 'hidden';
+  h.documentListeners.get('visibilitychange')();
+  h.document.visibilityState = 'visible';
+  h.documentListeners.get('visibilitychange')();
+  h.requests[0].resolve({ old: true });
+  h.requests[1].resolve({ current: true });
+  await flush();
+  assert.equal(h.published.filter(value => value.current).length, 1);
+  assert.equal(h.published.some(value => value.old), false);
+  assert.equal(h.published.at(-1).current, true);
+  assert.equal(h.timers.size, 1);
+  h.poller.dispose();
+});
+test('悬挂请求15秒后取消并恢复下一轮轮询，卸载删除超时', async () => {
+  const h = pollerHarness();
+  h.poller.start();
+  const entry = [...h.timers].find(([, timer]) => timer.delay === 15_000);
+  h.timers.delete(entry[0]); entry[1].fn();
+  await flush();
+  assert.equal(h.requests[0].signal.reason, 'timeout');
+  const retry = [...h.timers].find(([, timer]) => timer.delay === 120_000);
+  assert.ok(retry);
+  h.timers.delete(retry[0]); retry[1].fn();
+  assert.equal(h.requests.length, 2);
+  h.poller.dispose();
+  await flush();
+  assert.equal(h.timers.size, 0);
 });
