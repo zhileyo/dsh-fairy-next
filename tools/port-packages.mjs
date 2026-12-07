@@ -17,7 +17,11 @@ import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(here, '..')
-const referenceRoot = resolve(process.argv[2] ?? 'D:\\Projects\\Fairy-DSH')
+const referenceRoot = process.argv[2] ? resolve(process.argv[2]) : null
+if (!referenceRoot) {
+  console.error('用法：node tools/port-packages.mjs <referenceRoot>')
+  process.exit(1)
+}
 
 /** Reference directory -> ported package shape. */
 const PACKAGES = [

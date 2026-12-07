@@ -17,12 +17,16 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
-$node = 'C:\Users\yolo\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe'
+# Resolve node instead of pinning a machine-specific install path:
+# DSH_NODE wins, otherwise take the first node on PATH.
+$node = $env:DSH_NODE
+if (-not $node) { $node = (Get-Command node -ErrorAction SilentlyContinue).Source }
+if (-not $node) { throw 'node not found; set DSH_NODE to the node executable' }
 $home_ = Join-Path $repo '.dsh-dev-home'
 $bootLog = Join-Path $home_ 'boot-latest.log'
 
 # Stop a stale instance: the web server holds the port and the log files.
-# netstat is used instead of Get-NetTCPConnection, which blocks in some sandboxes.
+# netstat is used instead of Get-NetTCPConnection, which can hang in restricted shells.
 function Stop-Port {
   param([int]$Target)
   netstat -ano | Select-String ":$Target\s.*LISTENING" | ForEach-Object {
@@ -36,11 +40,13 @@ Start-Sleep -Milliseconds 500
 $env:DSH_HOME = $home_
 Remove-Item Env:DSH_PROFILE -ErrorAction SilentlyContinue
 $env:NO_COLOR = '1'
-# api.deepseek.com resolves to a synthetic address here, so the host must use the
-# local forward proxy for outbound requests (the balance card needs this).
+# Outbound requests go through a local forward proxy when the host cannot reach
+# the API directly (the balance card needs this). Override with DSH_DEV_PROXY.
+$proxy = $env:DSH_DEV_PROXY
+if (-not $proxy) { $proxy = 'http://127.0.0.1:7897' }
 $env:NODE_USE_ENV_PROXY = '1'
-$env:HTTP_PROXY = 'http://127.0.0.1:7897'
-$env:HTTPS_PROXY = 'http://127.0.0.1:7897'
+$env:HTTP_PROXY = $proxy
+$env:HTTPS_PROXY = $proxy
 if ($WithBalance) {
   $env:DSH_FAIRY_CREDENTIALS = Join-Path $env:USERPROFILE '.dsh\.credentials.yaml'
 } else {

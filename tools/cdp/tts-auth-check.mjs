@@ -21,8 +21,21 @@ const mockBase = new URL(mockAuthUrl).origin
 const MOCK_TTS = `${mockBase}/tts`
 const MOCK_DOCS = `${mockBase}/docs`
 
+// 语音路由已接入宿主 connection 鉴权：用 dev-start 打印的 token 换一枚 API 操作员 Cookie。
+let cookie = ''
+const authorize = async () => {
+  const target = new URL(hostUrl)
+  const token = target.searchParams.get('token')
+  if (!token) return
+  const response = await fetch(`${target.origin}/connect?token=${encodeURIComponent(token)}`, { redirect: 'manual' })
+  const cookies = typeof response.headers.getSetCookie === 'function' ? response.headers.getSetCookie() : []
+  cookie = cookies.map((value) => value.split(';')[0]).join('; ')
+}
+await authorize()
+
 const call = async (path, init) => {
-  const response = await fetch(`${hostUrl}${path}`, init)
+  const headers = { ...(init?.headers ?? {}), ...(cookie ? { cookie } : {}) }
+  const response = await fetch(`${hostUrl}${path}`, { ...init, headers })
   const text = await response.text()
   let body = null
   try {
@@ -48,6 +61,10 @@ const checks = []
 const check = (name, ok, detail) => checks.push({ name, ok: Boolean(ok), detail })
 
 const before = await getConfig()
+if (before.status === 401 || before.status === 403) {
+  console.error('FAIL 语音路由需要宿主鉴权：请把 dev-start 打印的带 token 的 URL 作为 hostUrl（或提供已登录会话的 Cookie）')
+  process.exit(2)
+}
 const initial = before.body?.value ?? {}
 if (initial.apiKeySet) {
   console.log(`FAIL a TTS API key is already configured; refusing to overwrite it (apiKeyMask=${initial.apiKeyMask})`)
