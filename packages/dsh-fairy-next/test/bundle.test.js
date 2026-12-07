@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { evaluatePluginCompatibility } from '@deepseek-ai/dsh-app-boot';
 
 // 锚包是唯一的分发单位：它的 tarball 内联六个子包，用户只装一个名字。
 // 这三条不变量决定了「装一个包 = 装齐整套插件」，任何一条被改坏都要等装完才发现。
@@ -40,6 +41,18 @@ test('needs nothing from the registry at runtime', () => {
   for (const manifest of manifests.values()) {
     for (const dependency of Object.keys(manifest.dependencies ?? {})) {
       assert.ok(manifests.has(dependency), `${manifest.name} 依赖了套件外的 ${dependency}`);
+    }
+  }
+});
+test('七包通过官方目标版本门禁，其余版本必须显式豁免', () => {
+  assert.equal(manifests.size, 7);
+  for (const manifest of manifests.values()) {
+    assert.equal(manifest.engines.dsh, '0.2.2-rc.5');
+    assert.equal(evaluatePluginCompatibility(manifest, {}, '0.2.2-rc.5'), undefined);
+    for (const version of ['0.1.1-rc.2', '0.2.1-rc.2', '0.2.2-rc.1']) {
+      const issue = evaluatePluginCompatibility(manifest, {}, version);
+      assert.equal(issue.exempted, false);
+      assert.equal(issue.requirements['engines.dsh'], '0.2.2-rc.5');
     }
   }
 });

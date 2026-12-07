@@ -1,6 +1,11 @@
 {
   "name": "dsh-fairy-next",
   "version": "0.1.5",
+  "updateNotes": [
+    "本地语音引擎增加宿主异常退出守护，停止时清理进程树。",
+    "低功耗眼徽采用 15 fps 采样，保留运动周期与速度设置。",
+    "朗读保留短文件名、路径与单位；设置页支持检查及安装兼容更新。"
+  ],
   "description": "Fairy theme suite anchor: one install, one skin.json, one bundle patch that wires the Fairy plugins into a DSH profile.",
   "type": "module",
   "main": "./lib/index.js",
@@ -32,6 +37,7 @@
     "dsh-fairy-dock"
   ],
   "engines": {
+    "dsh": "0.2.2-rc.5",
     "node": ">=22.12.0"
   },
   "files": [
